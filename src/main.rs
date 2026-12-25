@@ -428,7 +428,6 @@ async fn action(app: AppHandle, name: String) {
             let t = app.state::<Shared>().lock().unwrap().config.theme.clone();
             open(&config::theme_path(&t).to_string_lossy())
         }
-        "update_key" => open(&update::key_page(&app.state::<Shared>().lock().unwrap().config.update_repo.clone())),
         "taskbar" => {
             let want = !engine::TASKBAR_WANTED.load(Relaxed);
             engine::TASKBAR_WANTED.store(want, Relaxed);
@@ -452,8 +451,8 @@ async fn update_state() -> Value {
 }
 /// Check for updates, and install one if there is one.
 #[tauri::command]
-async fn update_now(app: AppHandle, key: Option<String>) {
-    std::thread::spawn(move || update::run(&app, key));
+async fn update_now(app: AppHandle) {
+    std::thread::spawn(move || update::run(&app));
 }
 
 pub fn fail(text: &str) {
@@ -493,7 +492,6 @@ fn main() {
     log::start();
     log!("app", "FrostyFE {} starting, WebView2 {}", env!("CARGO_PKG_VERSION"), tauri::webview_version().unwrap_or("missing".into()));
     config::ensure_files();
-    update::after_start();
     let (cfg, theme, error) = match config::load() {
         Ok((c, t)) => (c, t, String::new()),
         Err(e) => (config::Config::default(), serde_json::from_str(config::DEFAULT_THEME).unwrap(), e),
@@ -503,6 +501,9 @@ fn main() {
     log!("app", "settings: {}", serde_json::to_string(&config::Config { search_folders: vec![], ..cfg.clone() }).unwrap_or_default());
     if !error.is_empty() {
         log!("WARN", "settings not used: {error}");
+    }
+    if update::at_start(cfg.auto_update) {
+        return;
     }
     taskbar::spawn_watchdog();
 
@@ -521,6 +522,7 @@ fn main() {
             let h = app.handle().clone();
             engine::spawn_hooks(h.clone());
             update::listen_for_close(h.clone());
+            update::spawn(h.clone());
             // Windows are created off the main thread; doing it here can deadlock WebView2.
             std::thread::spawn(move || {
                 let a = h.clone();

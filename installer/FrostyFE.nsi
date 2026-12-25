@@ -255,8 +255,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\FrostyFE.lnk"
   Delete "$DESKTOP\FrostyFE.lnk"
   RMDir /r "$LOCALAPPDATA\cc.oddcircuit.frostyfe"
-  nsExec::Exec 'cmdkey /delete:FrostyFE/github' ; the saved update key
-  Pop $1
+  RMDir /r "$APPDATA\FrostyFE\updates"
   DeleteRegValue HKCU "${RUNKEY}" "FrostyFE"
   DeleteRegKey HKCU "${UNKEY}"
 SectionEnd

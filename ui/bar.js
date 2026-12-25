@@ -1,6 +1,7 @@
 "use strict";
 // Top bar: Frosty menu, search, live numbers with media controls, clock, dock menu.
 const barParts = [];
+let showUpdate = null;
 function meter(icon, name, get) {
   const n = el("span", "num", "0%"), e = label(el("span", "meter", svg(icon), n), name);
   let last = -1;
@@ -17,7 +18,13 @@ function meter(icon, name, get) {
   return e;
 }
 const MODULES = {
-  menu: () => button("box glass mark", "Frosty menu", e => invoke("open_panel", { kind: "menu", id: null, x: midX(e.currentTarget) }), svg("frost")),
+  menu() {
+    const b = button("box glass mark", "Frosty menu", e => invoke("open_panel", { kind: "menu", id: null, x: midX(e.currentTarget) }), svg("frost"));
+    // A dot while an update is waiting.
+    showUpdate = s => { b.classList.toggle("news", s?.step === "ready"); b.title = s?.step === "ready" ? "An update is ready" : ""; };
+    invoke("update_state").then(showUpdate).catch(() => {});
+    return b;
+  },
   search: () => button("box glass", "Search", () => invoke("open_stage", { page: "search" }), svg("search"), el("span", "dim wide", "Search")),
   title() {
     const e = el("div", "box glass title");
@@ -94,3 +101,4 @@ function nearest(e) {
 if (kind === "bar") view.addEventListener("click", nearest);
 if (kind === "bar") me.listen("bar", e => barShow(e.payload));
 if (kind === "bar") me.listen("under", e => document.documentElement.style.setProperty("--under", `url("${e.payload}")`));
+if (kind === "bar") listen("update", e => showUpdate?.(e.payload));

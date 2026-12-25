@@ -18,9 +18,9 @@ jobs:
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           grep -q "\"version\": \"$V\"" tauri.conf.json || { echo "::error::Cargo.toml and tauri.conf.json have different versions"; exit 1; }
-          if gh release view "v$V" >/dev/null 2>&1; then echo "::error::$V is already published. Raise the version first."; exit 1; fi
+          if gh release view "v$V-beta" >/dev/null 2>&1; then echo "::error::$V is already published. Raise the version first."; exit 1; fi
           echo "V=$V" >> "$GITHUB_ENV"
-          echo "TAG=v$V" >> "$GITHUB_ENV"
+          echo "TAG=v$V-beta" >> "$GITHUB_ENV"
       - name: Tools
         run: |
           sudo apt-get update -q
@@ -37,5 +37,5 @@ jobs:
       - name: Publish
         run: |
           # Shown as a release only once the installer is attached.
-          gh release create "$TAG" FrostyFE-Setup.exe --title "FrostyFE $V" --target "$GITHUB_SHA" --draft --notes "$(git log -1 --format=%b)"
-          gh release edit "$TAG" --draft=false --latest
+          gh release create "$TAG" FrostyFE-Setup.exe --title "FrostyFE $V Beta" --target "$GITHUB_SHA" --notes-file installer/notes.md --draft --prerelease
+          gh release edit "$TAG" --draft=false

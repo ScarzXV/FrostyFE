@@ -97,33 +97,25 @@ const option = (name, value, keep = true) => invoke("set_option", { name, value,
 /** One button: checks, and if there's a newer Frosty, gets it, closes, installs and reopens. */
 let updateView = null;
 function updates(s) {
-  const text = el("span"), side = el("small"), bar = el("i", "fill");
-  const b = button("row update", "Check for updates", () => invoke("update_now", { key: null }), svg("update"), text, side, bar);
-  const ask = el("p", "say"), key = label(el("input", "rename"), "GitHub key"), form = el("div", "keybox");
-  key.type = "password"; key.placeholder = "Paste your key here"; key.autocomplete = "off"; key.spellcheck = false; key.maxLength = 300;
-  const save = () => { const k = key.value.trim(); if (!k) return key.focus(); key.value = ""; invoke("update_now", { key: k }); };
-  key.onkeydown = e => { if (e.key === "Enter") save(); };
-  form.append(ask, key, el("div", "foot",
-    button("chip", "Get a key from GitHub", () => { shut(); act("update_key"); }, "Get a key"),
-    button("chip go", "Save key and check", save, "Save")));
+  const text = el("span"), side = el("small"), bar = el("i", "fill"), more = el("p", "say");
+  const b = button("row update", "Check for updates", () => invoke("update_now"), svg("update"), text, side, bar);
   let was = null;
   updateView = s => {
     const busy = s.step === "busy";
-    text.textContent = busy ? s.text : s.step === "bad" ? "Try updating again" : "Check for updates";
+    text.textContent = busy ? s.text : s.step === "ready" ? "Update and restart Frosty" : s.step === "bad" ? "Try updating again" : "Check for updates";
     side.textContent = busy ? (s.pct == null ? "" : s.pct + "%") : s.version;
     bar.style.transform = `scaleX(${busy ? (s.pct ?? 0) / 100 : 0})`;
     b.disabled = busy;
     b.classList.toggle("getting", busy);
     b.setAttribute("aria-label", text.textContent);
-    const line = busy || s.step === "idle" ? "" : s.text, shape = s.step + line;
-    ask.textContent = line; ask.hidden = !line;
-    ask.classList.toggle("fine", s.step === "good" || s.step === "key");
-    for (const k of [key, form.lastChild]) k.hidden = s.step !== "key";
-    if (was !== null && shape !== was) { refit(); if (s.step === "key") key.focus(); }
-    was = shape;
+    const line = busy || s.step === "idle" ? "" : s.text;
+    more.textContent = line; more.hidden = !line;
+    more.classList.toggle("fine", s.step !== "bad");
+    if (was !== null && line !== was) refit();
+    was = line;
   };
   updateView(s);
-  return [b, form];
+  return [b, more];
 }
 
 const PANELS = {

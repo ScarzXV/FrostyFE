@@ -2,11 +2,8 @@
 
 A customizable front end for Windows: a frosted home screen, top bar and dock on every monitor.
 
-## Run
-
-    cargo run --release
-
-Needs Rust (MSVC toolchain) and Microsoft Edge WebView2, which Windows 11 already has.
+**[Download the beta](https://github.com/ScarzXV/FrostyFE/releases)** and run `FrostyFE-Setup.exe`.
+For 64-bit Windows 10 and 11.
 
 ## Using it
 
@@ -46,19 +43,15 @@ Needs Rust (MSVC toolchain) and Microsoft Edge WebView2, which Windows 11 alread
 
 ## Installing and updating
 
-Run `FrostyFE-Setup.exe`. It adds Microsoft WebView2 if the PC doesn't have it, and needs no
-administrator password. Nothing else is needed: Frosty comes ready built.
+`FrostyFE-Setup.exe` adds Microsoft WebView2 if the PC doesn't have it, and needs no administrator
+password. Windows may say it "protected your PC", because the installer isn't signed. Choose
+**More info > Run anyway**.
 
-**Check for updates** is in the snowflake menu. If there's a newer version, Frosty downloads it,
-closes, installs it and opens again. If that fails, the old version comes back, and
-`logs\update.log` says why.
-
-While the repo is private, Frosty asks once for a GitHub key: a fine-grained token that can only
-read this one repo (**Contents: Read-only**). It's kept in Windows Credential Manager, not in any
-file. Keys run out after at most a year, and Frosty asks for a new one then.
-
-To release a version: change it in `Cargo.toml` and `tauri.conf.json`, push, then on
-GitHub choose **Actions > Release > Run workflow**. It builds the installer and publishes it.
+Frosty keeps itself up to date. It looks for a new version every few hours (not during games),
+downloads it quietly, and installs it the next time you open Frosty. A dot on the snowflake means
+one is waiting. **Check for updates** in the snowflake menu does it all right away: Frosty closes,
+updates and opens again. If an update fails, the old version comes back, and `logs\update.log`
+says why. To only update by hand, set `auto_update` to `false` in `config.json`.
 
 ## When something's wrong
 
@@ -96,6 +89,13 @@ Your tiles are in `desktop.json`, and pictures you choose are copied to `icons`.
 
 Pins come from the Windows taskbar.
 
+## Building it yourself
+
+    cargo run --release
+
+Needs Rust and WebView2. To release a version: change it in `Cargo.toml` and `tauri.conf.json`, push,
+then on GitHub choose **Actions > Release > Run workflow**. It builds the installer and publishes it.
+
 ## Code map
 
 - `src/engine.rs` main loop, window events, Windows key
@@ -110,7 +110,7 @@ Pins come from the Windows taskbar.
 - `src/taskbar.rs` hiding and restoring the Windows taskbar
 - `src/desktop.rs` tiles, the grid, Files, and every change to real files
 - `src/log.rs` the event log
-- `src/update.rs` Check for updates
+- `src/update.rs` automatic updates
 - `installer/` the installer, `.github/workflows/release.yml` what builds it
 - `src/config.rs` settings and themes
 - `ui/` everything you see, one file per part

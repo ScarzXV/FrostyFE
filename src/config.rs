@@ -109,6 +109,8 @@ pub struct Config {
     pub wallpaper: String,
     /// Pressing the Windows key alone opens Frosty's Start.
     pub win_key: bool,
+    /// Get new versions by itself and install them when Frosty starts.
+    pub auto_update: bool,
     /// Where updates come from on GitHub.
     pub update_repo: String,
     /// Collect app tray icons into the dock menu.
@@ -133,6 +135,7 @@ impl Default for Config {
             accent: None,
             wallpaper: "auto".into(),
             win_key: true,
+            auto_update: true,
             update_repo: "ScarzXV/FrostyFE".into(),
             tray_icons: true,
             search_folders: vec![],

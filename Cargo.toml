@@ -1,6 +1,6 @@
 [package]
 name = "frostyfe"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 description = "FrostyFE - a customizable front end for Windows"
 
@@ -30,7 +30,7 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "n
 version = "0.61"
 features = [
   "Foundation", "Foundation_Collections", "Media_Control", "Networking_Connectivity", "Devices_Radios",
-  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Credentials",
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Security",
   "Win32_Storage_EnhancedStorage", "Win32_Storage_FileSystem", "Win32_Storage_Packaging_Appx",
   "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Shutdown", "Win32_System_SystemInformation", "Win32_System_Com_StructuredStorage", "Win32_System_Power",
   "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Variant",
