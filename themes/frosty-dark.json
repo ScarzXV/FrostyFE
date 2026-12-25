@@ -1,0 +1,36 @@
+{
+  "name": "Frosty Dark",
+  "font": "'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif",
+  "text": "#f1f4fa",
+  "text_dim": "#a7b0c4",
+  "accent": "#a9d8ff",
+  "warm": "#ffb59a",
+  "glass": {
+    "tint": "rgba(200, 216, 250, 0.10)",
+    "tint_hover": "rgba(215, 228, 255, 0.19)",
+    "edge": "rgba(255, 255, 255, 0.13)",
+    "blur": 26,
+    "saturation": 160,
+    "radius": 20
+  },
+  "panel": {
+    "tint": "rgba(20, 24, 38, 0.52)",
+    "radius": 28,
+    "shadow": "0 12px 28px rgba(0, 0, 0, 0.38)"
+  },
+  "stage_dim": 0.42,
+  "motion": 1.0,
+  "gap": 8,
+  "margin": 12,
+  "background": {
+    "color": "#0b0d14",
+    "animate": true,
+    "fps": 12,
+    "blobs": [
+      { "color": "rgba(76, 116, 196, 0.50)", "x": 18, "y": 12, "size": 85, "drift": 9, "seconds": 70 },
+      { "color": "rgba(104, 74, 158, 0.42)", "x": 84, "y": 88, "size": 95, "drift": 8, "seconds": 95 },
+      { "color": "rgba(58, 146, 160, 0.30)", "x": 72, "y": 22, "size": 60, "drift": 12, "seconds": 60 },
+      { "color": "rgba(168, 92, 118, 0.20)", "x": 22, "y": 92, "size": 60, "drift": 10, "seconds": 80 }
+    ]
+  }
+}

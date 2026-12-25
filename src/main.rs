@@ -1,0 +1,532 @@
+#![windows_subsystem = "windows"]
+
+#[macro_use]
+mod log;
+
+mod apps;
+mod capture;
+mod cleanup;
+mod config;
+mod desktop;
+mod engine;
+mod layout;
+mod monitors;
+mod screens;
+mod search;
+mod stage;
+mod system;
+mod taskbar;
+mod tray;
+mod vitals;
+
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use windows::core::w;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+pub static QUITTING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Default)]
+pub struct State {
+    pub config: config::Config,
+    pub theme: Value,
+    pub error: String,
+    pub wallpaper: bool,
+    pub items: Vec<apps::Item>,
+    pub title: String,
+    pub icons: HashMap<String, String>,
+    pub targets: HashMap<String, Option<apps::Target>>,
+    pub geom: HashMap<String, Value>,
+    pub open_exes: HashSet<String>,
+    pub tasks: HashSet<String>,
+    pub panel: stage::Panel,
+    pub stage: stage::Stage,
+}
+pub type Shared = Mutex<State>;
+
+// ---------- commands (async, so none of them run on the interface thread) ----------
+
+#[tauri::command]
+async fn boot(app: AppHandle, window: WebviewWindow) -> Value {
+    let st = app.state::<Shared>();
+    let s = st.lock().unwrap();
+    json!({
+        "look": s.look(), "apps": s.clone_view(), "geom": s.geom.get(window.label()),
+        "vitals": vitals::LATEST.lock().unwrap().clone(),
+        "bar_out": layout::index(window.label()).and_then(|i| screens::SCREENS.lock().unwrap().get(i).map(|s| s.bar_state == screens::Dock::Shown)),
+        "paused": vitals::QUIET.load(Relaxed),
+        "user": std::env::var("USERNAME").unwrap_or_default(),
+    })
+}
+
+/// Icon for anything the interface shows: dock apps, installed apps, results, tasks.
+#[tauri::command]
+async fn icon(app: AppHandle, id: String) -> String {
+    let st = app.state::<Shared>();
+    if let Some(i) = st.lock().unwrap().icons.get(&id) {
+        return i.clone();
+    }
+    if id.starts_with("fs:") {
+        let png = desktop::icon(&id).unwrap_or_default();
+        // Your own pictures are already on disk, so don't hold a second copy.
+        if id.ends_with('|') {
+            st.lock().unwrap().icons.insert(id, png.clone());
+        }
+        return png;
+    }
+    let target = match id.strip_prefix("exe:") {
+        Some(exe) if st.lock().unwrap().tasks.contains(&id) => Some(apps::Target::Path(exe.to_string())),
+        _ => search::target(&id),
+    };
+    let Some(t) = target else { return String::new() };
+    let png = search::shell(move || apps::icon_png(&t, 64)).flatten().unwrap_or_default();
+    let mut s = st.lock().unwrap();
+    if s.icons.len() > 3000 {
+        s.icons.retain(|k, _| k.starts_with("pin:")); // long uptimes and lots of searching
+    }
+    s.icons.insert(id, png.clone());
+    png
+}
+
+/// Left click on a dock icon with zero or one window.
+#[tauri::command]
+async fn click_app(app: AppHandle, id: String) {
+    let (item, target) = {
+        let st = app.state::<Shared>();
+        let s = st.lock().unwrap();
+        (s.items.iter().find(|i| i.id == id).cloned(), s.targets.get(&id).cloned().flatten())
+    };
+    let Some(item) = item else { return };
+    match item.windows.first() {
+        Some(w) if item.active => apps::minimize(w.hwnd),
+        Some(w) => apps::activate(w.hwnd),
+        None => {
+            if let Some(t) = target {
+                apps::launch(t)
+            }
+        }
+    }
+}
+#[tauri::command]
+async fn launch_app(app: AppHandle, id: String) {
+    let t = app.state::<Shared>().lock().unwrap().targets.get(&id).cloned().flatten();
+    if let Some(t) = t {
+        apps::launch(t);
+    }
+}
+
+/// Only windows that are in the dock right now can be acted on.
+fn known(app: &AppHandle, hwnd: isize) -> bool {
+    app.state::<Shared>().lock().unwrap().items.iter().any(|i| i.windows.iter().any(|w| w.hwnd == hwnd))
+}
+#[tauri::command]
+async fn focus_window(app: AppHandle, hwnd: isize) {
+    if known(&app, hwnd) {
+        apps::activate(hwnd)
+    }
+}
+#[tauri::command]
+async fn close_window(app: AppHandle, hwnd: isize) {
+    if known(&app, hwnd) {
+        apps::close(hwnd)
+    }
+}
+
+/// Notes from the pages: errors, and how the last open went.
+#[tauri::command]
+async fn note(window: WebviewWindow, text: String) {
+    log!(window.label(), "{}", text.chars().take(600).collect::<String>());
+}
+
+/// The dock's icons need this much room.
+#[tauri::command]
+async fn dock_size(app: AppHandle, window: WebviewWindow, w: f64) {
+    let cfg = app.state::<Shared>().lock().unwrap().config.clone();
+    let mut l = screens::SCREENS.lock().unwrap();
+    if let Some(s) = layout::index(window.label()).and_then(|i| l.get_mut(i)) {
+        s.dock_w = w;
+        screens::place_dock(s, &cfg);
+    }
+}
+
+/// Where the bar's glass boxes are, so the mouse can pass between them.
+#[tauri::command]
+async fn bar_boxes(window: WebviewWindow, boxes: Vec<(f64, f64)>) {
+    let mut l = screens::SCREENS.lock().unwrap();
+    if let Some(s) = layout::index(window.label()).and_then(|i| l.get_mut(i)) {
+        s.bar_boxes = boxes;
+    }
+}
+
+#[tauri::command]
+async fn all_apps() -> Vec<search::App> {
+    search::all_apps()
+}
+#[tauri::command]
+async fn search_for(q: String) -> search::Results {
+    search::query(&q)
+}
+#[tauri::command]
+async fn open_result(app: AppHandle, id: String) {
+    let t = match id.strip_prefix("web:") {
+        Some(q) => {
+            let base = app.state::<Shared>().lock().unwrap().config.search_url.clone();
+            base.starts_with("http").then(|| apps::Target::Path(format!("{base}{}", search::encode(q))))
+        }
+        None => search::target(&id),
+    };
+    if let Some(t) = t {
+        apps::launch(t);
+        stage::close(&app);
+    }
+}
+#[tauri::command]
+async fn reveal(app: AppHandle, id: String) {
+    if let (true, Some(apps::Target::Path(p))) = (id.starts_with("file:"), search::target(&id)) {
+        apps::launch(apps::Target::Run("explorer.exe".into(), format!("/select,\"{p}\"")));
+        stage::close(&app);
+    }
+}
+
+#[tauri::command]
+async fn end_task(id: String) {
+    log!("tasks", "end {}", id.rsplit('\\').next().unwrap_or(""));
+    vitals::send(vitals::Msg::End(id));
+}
+#[tauri::command]
+async fn cleanup_plan(app: AppHandle) -> Value {
+    cleanup::plan(&app)
+}
+#[tauri::command]
+async fn cleanup_run(app: AppHandle, on: Vec<String>, off: Vec<String>) -> Value {
+    cleanup::run(&app, on, off)
+}
+#[tauri::command]
+async fn cleanup_end(keys: Vec<String>) {
+    cleanup::end_hidden(keys)
+}
+#[tauri::command]
+async fn media(what: String) {
+    log!("media", "{what}");
+    vitals::send(vitals::Msg::Media(what));
+}
+#[tauri::command]
+async fn set_volume(pct: u32) {
+    system::set_volume(pct)
+}
+#[tauri::command]
+async fn set_mute(mute: bool) {
+    system::set_mute(mute);
+    vitals::send(vitals::Msg::Poll);
+}
+#[tauri::command]
+async fn tray_state() -> Value {
+    let (wifi, bt) = vitals::radios();
+    json!({ "wifi": wifi, "bluetooth": bt, "battery": system::battery(), "icons": tray::view() })
+}
+#[tauri::command]
+async fn tray_icons() -> Vec<tray::View> {
+    tray::view()
+}
+#[tauri::command]
+async fn tray_click(id: String, button: String) {
+    tray::click(&id, &button)
+}
+#[tauri::command]
+async fn set_radio(wifi: bool, on: bool) -> bool {
+    let ok = vitals::set_radio(wifi, on);
+    log!("radio", "{} on {on}: allowed {ok}", if wifi { "wifi" } else { "bluetooth" });
+    ok
+}
+#[tauri::command]
+async fn power(app: AppHandle, what: String) {
+    log!("app", "power: {what}");
+    stage::close(&app);
+    system::power(&what)
+}
+
+#[tauri::command]
+async fn open_stage(app: AppHandle, window: WebviewWindow, page: String) {
+    let on = layout::index(window.label());
+    if ["start", "files", "search", "tasks"].contains(&page.as_str()) {
+        stage::open(&app, &page, on);
+    }
+}
+/// The stage changed page by itself.
+#[tauri::command]
+async fn stage_page(app: AppHandle, page: String) {
+    vitals::TASKS.store(page == "tasks", Relaxed);
+    if page == "tasks" {
+        vitals::send(vitals::Msg::Poll);
+    }
+    app.state::<Shared>().lock().unwrap().stage.set_page(page);
+}
+#[tauri::command]
+async fn stage_ready(app: AppHandle, turn: u32) {
+    stage::ready(&app, turn)
+}
+#[tauri::command]
+async fn close_stage(app: AppHandle) {
+    stage::close(&app)
+}
+#[tauri::command]
+async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64) {
+    stage::open_panel(&app, window.label(), &kind, id, x)
+}
+#[tauri::command]
+async fn measure_panel(app: AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
+    stage::measure_panel(&app, turn, w, h)
+}
+#[tauri::command]
+async fn show_panel(app: AppHandle, turn: u32) {
+    stage::show_panel(&app, turn)
+}
+#[tauri::command]
+async fn close_panel(app: AppHandle) {
+    stage::hide_panel(&app)
+}
+
+// ---------- desktop ----------
+
+#[tauri::command]
+async fn desk_state(app: AppHandle, window: WebviewWindow) -> Value {
+    layout::index(window.label()).map(|i| desktop::view(&app, i)).unwrap_or_default()
+}
+#[tauri::command]
+async fn desk_drag(app: AppHandle, path: String, dx: f64, dy: f64, done: bool) {
+    desktop::drag(&app, &path, dx, dy, done)
+}
+#[tauri::command]
+async fn open_files(app: AppHandle, window: WebviewWindow, path: String) {
+    let on = layout::index(window.label());
+    stage::open_files(&app, &path, on)
+}
+#[tauri::command]
+async fn browse(path: String) -> Result<Value, String> {
+    desktop::browse(&path)
+}
+#[tauri::command]
+async fn item_info(path: String) -> Option<Value> {
+    desktop::info(&path)
+}
+#[tauri::command]
+async fn open_item(app: AppHandle, path: String) -> Result<(), String> {
+    apps::launch(desktop::target(&path)?);
+    stage::close(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn show_item(app: AppHandle, path: String) {
+    if let Ok(apps::Target::Path(path)) = desktop::target(&path) {
+        apps::launch(apps::Target::Run("explorer.exe".into(), format!("/select,\"{path}\"")));
+        stage::close(&app);
+    }
+}
+#[tauri::command]
+async fn rename_item(app: AppHandle, path: String, name: String) -> Result<String, String> {
+    desktop::rename(&app, &path, &name)
+}
+#[tauri::command]
+async fn delete_item(app: AppHandle, path: String) -> Result<(), String> {
+    desktop::remove(&app, &path)
+}
+#[tauri::command]
+async fn new_folder(app: AppHandle, dir: String) -> Result<String, String> {
+    desktop::new_folder(&app, &dir)
+}
+fn size(s: &str) -> desktop::Size {
+    match s {
+        "s" => desktop::Size::S,
+        "l" => desktop::Size::L,
+        _ => desktop::Size::M,
+    }
+}
+#[tauri::command]
+async fn tile_create(app: AppHandle, parent: String, name: String, size: String, color: Option<String>) -> Result<(), String> {
+    desktop::create(&app, &parent, &name, self::size(&size), color.as_deref().and_then(desktop::color))
+}
+#[tauri::command]
+async fn tile_apps(app: AppHandle, parent: String, ids: Vec<String>) -> usize {
+    desktop::add_apps(&app, &parent, &ids)
+}
+#[tauri::command]
+async fn tile_files(app: AppHandle, parent: String, folders: bool) -> Result<(), String> {
+    desktop::add_files(&app, &parent, folders)
+}
+#[tauri::command]
+async fn tile_move(app: AppHandle, path: String, parent: String) {
+    desktop::move_tile(&app, &path, &parent)
+}
+#[tauri::command]
+async fn tile_order(app: AppHandle, parent: String, ids: Vec<String>) {
+    desktop::order(&app, &parent, &ids)
+}
+#[tauri::command]
+async fn pick_icon(app: AppHandle, path: String) -> Result<(), String> {
+    desktop::pick_icon(&app, &path)
+}
+#[tauri::command]
+async fn set_look(app: AppHandle, path: String, what: String, value: Option<String>) -> Result<(), String> {
+    desktop::set_look(&app, &path, |l| match what.as_str() {
+        "color" => l.color = value.as_deref().and_then(desktop::color),
+        "size" => l.size = size(value.as_deref().unwrap_or("m")),
+        "icon" => l.icon = None,
+        _ => {}
+    })
+}
+/// A setting changed from a menu. Shows at once; written to config.json when `keep`.
+#[tauri::command]
+async fn set_option(app: AppHandle, name: String, value: Value, keep: bool) -> Result<(), String> {
+    let look = {
+        let st = app.state::<Shared>();
+        let mut s = st.lock().unwrap();
+        if !s.error.is_empty() {
+            return Err("Fix the mistake in your layout file first.".into());
+        }
+        let d = &mut s.config.desktop;
+        match name.as_str() {
+            "icon_size" => d.icon_size = value.as_f64().unwrap_or(96.0).clamp(48.0, 200.0),
+            "labels" => d.labels = value.as_bool().unwrap_or(true),
+            "one_click" => d.one_click = value.as_bool().unwrap_or(false),
+            "accent" => s.config.accent = value.as_str().and_then(desktop::color),
+            _ => return Ok(()),
+        }
+        if keep {
+            config::save(&s.config);
+        }
+        s.look()
+    };
+    let _ = app.emit("config", look);
+    desktop::refresh(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn tidy(app: AppHandle) {
+    desktop::tidy(&app)
+}
+
+#[tauri::command]
+async fn action(app: AppHandle, name: String) {
+    log!("action", "{name}");
+    let open = |p: &str| apps::launch(apps::Target::Path(p.to_string()));
+    match name.as_str() {
+        "notifications" => apps::win_key(Some(VK_N)),
+        "settings" => open("ms-settings:"),
+        "sound" => open("ms-settings:sound"),
+        "network" => open("ms-settings:network"),
+        "bluetooth" => open("ms-settings:bluetooth"),
+        "desktop" => open("shell:Desktop"),
+        "edit_layout" => open(&config::config_path().to_string_lossy()),
+        "edit_theme" => {
+            let t = app.state::<Shared>().lock().unwrap().config.theme.clone();
+            open(&config::theme_path(&t).to_string_lossy())
+        }
+        "taskbar" => {
+            let want = !engine::TASKBAR_WANTED.load(Relaxed);
+            engine::TASKBAR_WANTED.store(want, Relaxed);
+            if want {
+                taskbar::show()
+            } else {
+                taskbar::hide()
+            }
+            if let Some(t) = engine::TX.get() {
+                let _ = t.send(engine::Msg::Relayout);
+            }
+        }
+        "quit" => quit(&app),
+        _ => {}
+    }
+}
+
+pub fn fail(text: &str) {
+    unsafe {
+        MessageBoxW(None, &windows::core::HSTRING::from(text), w!("FrostyFE"), MB_ICONERROR);
+    }
+}
+
+pub fn quit(app: &AppHandle) {
+    log!("app", "closing");
+    QUITTING.store(true, Relaxed);
+    for (l, w) in app.webview_windows() {
+        if layout::index(&l).is_some() {
+            if let Some(h) = layout::hwnd(&w) {
+                layout::release(h);
+            }
+        }
+    }
+    taskbar::restore();
+    app.exit(0);
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(|s| s.as_str()) {
+        Some("--watchdog") => return taskbar::watchdog(args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0)),
+        Some("--restore") => return taskbar::restore(),
+        _ => {}
+    }
+    // One copy at a time.
+    let _lock = unsafe { CreateMutexW(None, true, w!("FrostyFE-running")) };
+    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+        return;
+    }
+
+    log::start();
+    log!("app", "FrostyFE {} starting, WebView2 {}", env!("CARGO_PKG_VERSION"), tauri::webview_version().unwrap_or("missing".into()));
+    config::ensure_files();
+    let (cfg, theme, error) = match config::load() {
+        Ok((c, t)) => (c, t, String::new()),
+        Err(e) => (config::Config::default(), serde_json::from_str(config::DEFAULT_THEME).unwrap(), e),
+    };
+    engine::WIN_KEY.store(cfg.win_key, Relaxed);
+    let with_tray = cfg.tray_icons;
+    log!("app", "settings: {}", serde_json::to_string(&config::Config { search_folders: vec![], ..cfg.clone() }).unwrap_or_default());
+    if !error.is_empty() {
+        log!("WARN", "settings not used: {error}");
+    }
+    taskbar::spawn_watchdog();
+
+    let app = tauri::Builder::default()
+        .manage(Mutex::new(State { config: cfg, theme, error, ..Default::default() }))
+        .invoke_handler(tauri::generate_handler![
+            boot, note, icon, click_app, launch_app, focus_window, close_window, dock_size, bar_boxes, all_apps, search_for, open_result,
+            reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
+            open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
+            desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
+            pick_icon, set_look, set_option, tidy, tile_create, tile_apps, tile_files, tile_move, tile_order
+        ])
+        .setup(move |app| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = engine::TX.set(tx);
+            let h = app.handle().clone();
+            engine::spawn_hooks(h.clone());
+            // Windows are created off the main thread; doing it here can deadlock WebView2.
+            std::thread::spawn(move || {
+                let a = h.clone();
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                    stage::build(&h);
+                    engine::run(h, rx, with_tray);
+                }));
+                if r.is_err() {
+                    quit(&a);
+                }
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!());
+
+    match app {
+        Ok(app) => app.run(|_, e| {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = e {
+                api.prevent_exit(); // windows come and go with monitors
+            }
+        }),
+        Err(_) => taskbar::restore(),
+    }
+}
