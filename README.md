@@ -57,8 +57,8 @@ While the repo is private, Frosty asks once for a GitHub key: a fine-grained tok
 read this one repo (**Contents: Read-only**). It's kept in Windows Credential Manager, not in any
 file. Keys run out after at most a year, and Frosty asks for a new one then.
 
-To release a version: change it in `Cargo.toml` and `tauri.conf.json`, commit, then push a tag
-such as `v0.8.0`. GitHub builds it and publishes the installer.
+To release a version: change it in `Cargo.toml` and `tauri.conf.json`, push, then on
+GitHub choose **Actions > Release > Run workflow**. It builds the installer and publishes it.
 
 ## When something's wrong
 
