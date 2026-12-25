@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "frostyfe"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.22.1",
  "png 0.17.16",

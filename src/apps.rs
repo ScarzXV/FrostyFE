@@ -569,7 +569,7 @@ pub fn win_key(vk: Option<VIRTUAL_KEY>) {
     let key = |k: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
-            ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() },
+            ki: KEYBDINPUT { wVk: k, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, dwExtraInfo: crate::engine::TAG, ..Default::default() },
         },
     };
     let mut v = vec![key(VK_LWIN, false)];

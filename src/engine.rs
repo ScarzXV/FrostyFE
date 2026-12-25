@@ -3,7 +3,7 @@ use crate::{apps, config, layout, monitors, stage, taskbar, vitals, Shared, Stat
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::*};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::Win32::Foundation::*;
@@ -98,77 +98,150 @@ pub fn spawn_hooks(app: AppHandle) {
 static KEY_APP: OnceLock<AppHandle> = OnceLock::new();
 pub static WIN_KEY: AtomicBool = AtomicBool::new(false);
 static ALONE: AtomicBool = AtomicBool::new(false);
-const TAG: usize = 0xF205_7F0E;
+pub const TAG: usize = 0xF205_7F0E;
 
-/// Cares about two things: was the Windows key pressed and let go by itself, and was it
-/// Win+Shift+S. Every other key and shortcut passes straight through.
+/// A Windows key that's being held back from Windows.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Held {
+    vk: u32,
+    /// Last heard from. Windows repeats a held key, so silence means its release was missed
+    /// (the lock screen or an admin window took the keyboard).
+    seen: Instant,
+    alone: bool,
+}
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Act {
+    Pass,
+    Swallow,
+    /// The Windows key by itself: open Start.
+    Tap,
+    /// Another key joined in: hand Windows both, in order.
+    Replay(u32),
+    Shot,
+    Lock,
+}
+const SILENT: Duration = Duration::from_millis(1200);
+
+/// Decides what happens to one real key press. Windows never gets to see the Windows key on
+/// its own, so its Start menu and search have nothing to open on.
+fn decide(st: &mut Option<Held>, vk: u32, down: bool, ours: bool, shift: bool, ctrl_alt: bool, now: Instant) -> Act {
+    let win = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
+    if st.is_some_and(|h| now.duration_since(h.seen) > SILENT && !(win && !down)) {
+        *st = None;
+    }
+    match (*st, win, down) {
+        (None, true, true) if ours => {
+            *st = Some(Held { vk, seen: now, alone: true });
+            Act::Swallow
+        }
+        (Some(h), true, true) => {
+            *st = Some(Held { seen: now, ..h });
+            Act::Swallow
+        }
+        (Some(h), true, false) => {
+            *st = None;
+            if h.alone { Act::Tap } else { Act::Swallow }
+        }
+        (Some(h), false, true) => {
+            if vk == 0x53 && shift && !ctrl_alt {
+                *st = Some(Held { alone: false, seen: now, ..h });
+                return Act::Shot;
+            }
+            *st = None;
+            // Windows ignores Win+L unless it comes from the keyboard itself.
+            if vk == 0x4C && !shift && !ctrl_alt { Act::Lock } else { Act::Replay(h.vk) }
+        }
+        _ => Act::Pass,
+    }
+}
+
+/// Cares about the Windows key and Win+Shift+S. Everything else passes straight through.
 unsafe extern "system" fn on_key(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    static HELD: Mutex<Option<Held>> = Mutex::new(None);
     let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
-    if code == HC_ACTION as i32 && k.dwExtraInfo != TAG {
-        let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        let win = k.vkCode == VK_LWIN.0 as u32 || k.vkCode == VK_RWIN.0 as u32;
-        // Key states here are from before this event.
-        let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
-        if win && down {
-            if GetAsyncKeyState(k.vkCode as i32) >= 0 {
-                let ours = WIN_KEY.load(Relaxed) && !vitals::PAUSED.load(Relaxed);
-                ALONE.store(ours, Relaxed);
-                if ours {
-                    // An unused key tapped while Win is down makes Windows see a shortcut and
-                    // leave its Start menu shut. Sent from here it would land *before* Win
-                    // counts as down, so it goes a moment later, unless a shortcut is coming.
-                    std::thread::spawn(|| {
-                        std::thread::sleep(Duration::from_millis(25));
-                        if ALONE.load(Relaxed) {
-                            press(UNUSED);
-                        }
-                    });
-                }
-            }
-        } else if win {
-            if ALONE.swap(false, Relaxed) {
-                // And once more for very quick taps: from here it lands just before the release.
-                press(UNUSED);
-                if let Some(a) = KEY_APP.get().cloned() {
-                    std::thread::spawn(move || {
-                        crate::log!("key", "Windows key tapped");
-                        stage::open(&a, "start", None)
-                    });
-                }
-            }
-        } else if down {
-            ALONE.store(false, Relaxed);
-            let shot = k.vkCode == 0x53 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT) && !held(VK_CONTROL) && !held(VK_MENU);
-            if shot {
+    if code != HC_ACTION as i32 || k.dwExtraInfo == TAG {
+        return CallNextHookEx(None, code, w, l);
+    }
+    let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+    let ours = WIN_KEY.load(Relaxed) && !vitals::PAUSED.load(Relaxed);
+    // Key states here are from before this event.
+    let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
+    let ctrl_alt = held(VK_CONTROL) || held(VK_MENU);
+    if k.flags.contains(LLKHF_INJECTED) {
+        from_software(k.vkCode, down, ours);
+        return CallNextHookEx(None, code, w, l);
+    }
+    let act = match HELD.try_lock() {
+        Ok(mut st) => decide(&mut st, k.vkCode, down, ours, held(VK_SHIFT), ctrl_alt, Instant::now()),
+        Err(_) => Act::Pass,
+    };
+    match act {
+        Act::Pass => {
+            // Win went through earlier, as part of a shortcut or with the setting off.
+            if down && k.vkCode == 0x53 && (held(VK_LWIN) || held(VK_RWIN)) && held(VK_SHIFT) && !ctrl_alt {
                 if GetAsyncKeyState(0x53) >= 0 {
                     std::thread::spawn(screenshot);
                 }
                 return LRESULT(1); // handled, so it can't also open twice
             }
+            return CallNextHookEx(None, code, w, l);
+        }
+        Act::Swallow => {}
+        Act::Tap => tapped(),
+        Act::Shot => drop(std::thread::spawn(screenshot)),
+        Act::Lock => drop(std::thread::spawn(|| unsafe { windows::Win32::System::Shutdown::LockWorkStation() })),
+        Act::Replay(win) => {
+            let mut f = KEYEVENTF_EXTENDEDKEY;
+            if !k.flags.contains(LLKHF_EXTENDED) {
+                f = KEYBD_EVENT_FLAGS(0);
+            }
+            let keys = [input(VIRTUAL_KEY(win as u16), 0, KEYEVENTF_EXTENDEDKEY), input(VIRTUAL_KEY(k.vkCode as u16), k.scanCode as u16, f)];
+            SendInput(&keys, std::mem::size_of::<INPUT>() as i32);
         }
     }
-    CallNextHookEx(None, code, w, l)
+    LRESULT(1)
+}
+fn tapped() {
+    if let Some(a) = KEY_APP.get().cloned() {
+        std::thread::spawn(move || {
+            crate::log!("key", "Windows key tapped");
+            stage::open(&a, "start", None)
+        });
+    }
+}
+/// A Windows key sent by another program arrives with its whole shortcut already lined up, so
+/// it can't be held back. An unused key tapped along with it keeps the Windows Start menu shut.
+fn from_software(vk: u32, down: bool, ours: bool) {
+    let win = vk == VK_LWIN.0 as u32 || vk == VK_RWIN.0 as u32;
+    if win && down {
+        ALONE.store(ours, Relaxed);
+    } else if win && ALONE.swap(false, Relaxed) {
+        press(UNUSED);
+        tapped();
+    } else if down {
+        ALONE.store(false, Relaxed);
+    }
+}
+fn input(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, dwExtraInfo: TAG, ..Default::default() } },
+    }
 }
 /// A key that does nothing anywhere.
 const UNUSED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 pub fn press(vk: VIRTUAL_KEY) {
-    let key = |up: bool| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: vk,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
-                dwExtraInfo: TAG,
-                ..Default::default()
-            },
-        },
-    };
     unsafe {
-        SendInput(&[key(false), key(true)], std::mem::size_of::<INPUT>() as i32);
+        SendInput(&[input(vk, 0, KEYBD_EVENT_FLAGS(0)), input(vk, 0, KEYEVENTF_KEYUP)], std::mem::size_of::<INPUT>() as i32);
     }
 }
 /// Starts Windows' own screenshot tool directly.
 fn screenshot() {
+    // Holding S down repeats it.
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    if LAST.lock().unwrap().replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(700)) {
+        return;
+    }
     crate::log!("key", "Win+Shift+S");
     apps::launch(apps::Target::Path("ms-screenclip:".into()));
     std::thread::sleep(Duration::from_millis(1200));
@@ -484,5 +557,31 @@ impl State {
             theme["accent"] = a.clone().into();
         }
         serde_json::json!({ "config": self.config, "theme": theme, "error": self.error, "blur": stage::BLUR.load(Relaxed), "wallpaper": self.wallpaper })
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    const WIN: u32 = 0x5B;
+    fn run(keys: &[(u32, bool, u64)], shift: bool, ours: bool) -> Vec<Act> {
+        let (mut st, t0) = (None, Instant::now());
+        keys.iter().map(|&(k, d, ms)| decide(&mut st, k, d, ours, shift, false, t0 + Duration::from_millis(ms))).collect()
+    }
+    #[test]
+    fn windows_key() {
+        use Act::*;
+        // By itself, quick or held for seconds: Windows sees nothing.
+        assert_eq!(run(&[(WIN, true, 0), (WIN, false, 5)], false, true), [Swallow, Tap]);
+        assert_eq!(run(&[(WIN, true, 0), (WIN, true, 1000), (WIN, true, 2000), (WIN, false, 2030)], false, true), [Swallow, Swallow, Swallow, Tap]);
+        // Win+D, D again, let go: no Start afterwards.
+        assert_eq!(run(&[(WIN, true, 0), (0x44, true, 50), (0x44, false, 90), (0x44, true, 120), (WIN, false, 200)], false, true), [Swallow, Replay(WIN), Pass, Pass, Pass]);
+        assert_eq!(run(&[(0x5C, true, 0), (0x45, true, 50)], false, true), [Swallow, Replay(0x5C)]);
+        assert_eq!(run(&[(WIN, true, 0), (0x53, true, 50), (0x53, false, 80), (WIN, false, 90)], true, true), [Swallow, Shot, Pass, Swallow]);
+        assert_eq!(run(&[(WIN, true, 0), (0x4C, true, 50), (0x41, true, 3000)], false, true), [Swallow, Lock, Pass]);
+        // Its release was never seen: typing afterwards is just typing.
+        assert_eq!(run(&[(WIN, true, 0), (0x41, true, 5000), (0x42, true, 5100)], false, true), [Swallow, Pass, Pass]);
+        // Turned off in the settings.
+        assert_eq!(run(&[(WIN, true, 0), (0x44, true, 50), (WIN, false, 90)], false, false), [Pass, Pass, Pass]);
     }
 }
