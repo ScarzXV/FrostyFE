@@ -73,8 +73,19 @@ pub fn spawn_hooks(app: AppHandle) {
         }
         let _ = RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x46);
         let _ = RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x4C);
+        HOOK_THREAD.store(windows::Win32::System::Threading::GetCurrentThreadId(), Relaxed);
+        let mut mouse: Option<HHOOK> = None;
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
+            if m.message == WATCH_MOUSE && m.hwnd.is_invalid() {
+                if let Some(h) = mouse.take() {
+                    let _ = UnhookWindowsHookEx(h);
+                }
+                if m.wParam.0 == 1 {
+                    mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0).ok();
+                }
+                continue;
+            }
             if m.message == WM_HOTKEY && m.wParam.0 == 2 {
                 describe(&app);
                 continue;
@@ -91,6 +102,51 @@ pub fn spawn_hooks(app: AppHandle) {
             DispatchMessageW(&m);
         }
     });
+}
+
+// ---------- the mouse on bare desktop ----------
+
+static HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const WATCH_MOUSE: u32 = WM_APP + 1;
+/// A right-click that began on the desktop hasn't ended yet.
+pub static RIGHT_DOWN: AtomicBool = AtomicBool::new(false);
+
+pub fn watch_mouse(on: bool) {
+    unsafe {
+        let _ = PostThreadMessageW(HOOK_THREAD.load(Relaxed), WATCH_MOUSE, WPARAM(on as usize), LPARAM(0));
+    }
+}
+/// Is Windows' own desktop what the mouse would hit here?
+pub fn on_desktop(p: POINT) -> bool {
+    let h = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
+    matches!(taskbar::class_of(h).as_str(), "Progman" | "WorkerW")
+}
+/// The wallpaper gets everything except the right button, which opens Frosty's menu instead
+/// of the Windows one.
+unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let m = w.0 as u32;
+    if code == HC_ACTION as i32 && matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP) {
+        let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
+        match m {
+            WM_RBUTTONUP if RIGHT_DOWN.swap(false, Relaxed) => {
+                if let Some(a) = KEY_APP.get().cloned() {
+                    std::thread::spawn(move || stage::open_panel(&a, &format!("home-{}", crate::screens::at_cursor()), "desk", Some("frosty:".into()), 0.0));
+                }
+                return LRESULT(1);
+            }
+            WM_RBUTTONDOWN if on_desktop(p) => {
+                RIGHT_DOWN.store(true, Relaxed);
+                return LRESULT(1);
+            }
+            WM_LBUTTONDOWN if on_desktop(p) => {
+                if let Some(a) = KEY_APP.get().cloned() {
+                    std::thread::spawn(move || layout::tell(&a, &["home"], "unpick", ()));
+                }
+            }
+            _ => {}
+        }
+    }
+    CallNextHookEx(None, code, w, l)
 }
 
 // ---------- the Windows key ----------
@@ -266,19 +322,48 @@ pub fn spawn_win_key(app: AppHandle) {
 // ---------- wallpaper ----------
 
 fn wallpaper_engine() -> bool {
+    wallpaper_pid().is_some()
+}
+fn wallpaper_pid() -> Option<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::*;
     unsafe {
-        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
         let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut ok = Process32FirstW(s, &mut e).is_ok();
-        let mut found = false;
-        while ok && !found {
+        let mut found = None;
+        while ok && found.is_none() {
             let n = String::from_utf16_lossy(&e.szExeFile);
-            found = matches!(n.trim_end_matches('\0').to_lowercase().as_str(), "wallpaper32.exe" | "wallpaper64.exe");
+            let n = n.split('\0').next().unwrap_or("").to_lowercase();
+            found = matches!(n.as_str(), "wallpaper32.exe" | "wallpaper64.exe").then_some(e.th32ProcessID);
             ok = Process32NextW(s, &mut e).is_ok();
         }
         let _ = CloseHandle(s);
         found
+    }
+}
+
+/// Wallpaper Engine can be set to pause itself for all sorts of reasons. Noting which makes
+/// "my wallpaper froze" possible to answer from the log.
+fn note_wallpaper_settings() {
+    let file = wallpaper_pid().and_then(apps::exe_path).and_then(|p| Some(std::path::Path::new(&p).parent()?.join("config.json")));
+    let Some(v) = file.and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()) else { return };
+    let mut out = vec![];
+    pause_settings(&v, "", &mut out);
+    out.truncate(24);
+    crate::log!("wallpaper", "Wallpaper Engine's pause settings: {}", if out.is_empty() { "none found".into() } else { out.join(", ") });
+}
+fn pause_settings(v: &serde_json::Value, name: &str, out: &mut Vec<String>) {
+    let n = name.to_lowercase();
+    match v {
+        serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| pause_settings(v, k, out)),
+        serde_json::Value::Array(_) | serde_json::Value::Null => {}
+        v if ["fullscreen", "maximi", "focus", "pause", "playback"].iter().any(|w| n.contains(w)) => {
+            let t = v.to_string();
+            if t.len() < 40 {
+                out.push(format!("{name}={t}"));
+            }
+        }
+        _ => {}
     }
 }
 
@@ -413,6 +498,10 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
             if was != see {
                 crate::log!("wallpaper", "showing the desktop wallpaper: {see}");
                 let _ = app.emit("wallpaper", see);
+                layout.apply(&app, &mons);
+                if see {
+                    std::thread::spawn(note_wallpaper_settings);
+                }
             }
             let now = config::stamp(&shared.lock().unwrap().config.theme);
             if now != stamp {
@@ -583,5 +672,16 @@ mod key_tests {
         assert_eq!(run(&[(WIN, true, 0), (0x41, true, 5000), (0x42, true, 5100)], false, true), [Swallow, Pass, Pass]);
         // Turned off in the settings.
         assert_eq!(run(&[(WIN, true, 0), (0x44, true, 50), (WIN, false, 90)], false, false), [Pass, Pass, Pass]);
+    }
+}
+#[cfg(test)]
+mod wallpaper_tests {
+    #[test]
+    fn settings_found() {
+        let v = serde_json::json!({ "me": { "general": { "user": { "fullscreenmode": "pause", "maximizedmode": 0, "fps": 60 } }, "wallpaperconfig": { "a": "C:/private.mp4" }, "rules": [{ "focused": "x" }] } });
+        let mut o = vec![];
+        super::pause_settings(&v, "", &mut o);
+        o.sort();
+        assert_eq!(o, ["fullscreenmode=\"pause\"", "maximizedmode=0"]);
     }
 }

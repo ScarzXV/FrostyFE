@@ -309,12 +309,18 @@ pub fn measure_panel(app: &AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
     layout::place(hw, outer, HWND_TOPMOST);
     let first = capture::ring(&outer, &m.rect).unwrap_or_default();
     let (a, mut last) = (app.clone(), first.clone());
+    let mut cost = Duration::ZERO;
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(200));
+        // Every look makes the graphics card wait. Where that's slow, look less often, so the
+        // wallpaper behind doesn't stutter.
+        std::thread::sleep(Duration::from_millis(200).max(cost * 5));
         if a.state::<Shared>().lock().unwrap().panel.turn != turn {
             return;
         }
-        match capture::ring(&outer, &m.rect) {
+        let t = Instant::now();
+        let ring = capture::ring(&outer, &m.rect);
+        cost = t.elapsed();
+        match ring {
             Some(n) if n != last => {
                 let _ = a.emit_to("panel", "ring", &n);
                 last = n;

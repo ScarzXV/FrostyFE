@@ -107,6 +107,8 @@ pub struct Config {
     /// "auto" shows the desktop wallpaper while Wallpaper Engine runs,
     /// "always" always does, "never" always uses the theme's background.
     pub wallpaper: String,
+    /// Clicks and mouse effects on empty desktop go to the live wallpaper.
+    pub wallpaper_clicks: bool,
     /// Pressing the Windows key alone opens Frosty's Start.
     pub win_key: bool,
     /// Get new versions by itself and install them when Frosty starts.
@@ -134,6 +136,7 @@ impl Default for Config {
             theme: "frosty-dark".into(),
             accent: None,
             wallpaper: "auto".into(),
+            wallpaper_clicks: true,
             win_key: true,
             auto_update: true,
             update_repo: "ScarzXV/FrostyFE".into(),

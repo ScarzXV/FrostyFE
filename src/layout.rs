@@ -115,6 +115,20 @@ pub fn check_bars(app: &AppHandle, seen: &mut HashMap<usize, isize>) {
     }
 }
 
+/// Over a live wallpaper, home is a line of pixels short too, for the same reason as the stage.
+fn home_rect(m: RECT, see: bool) -> RECT {
+    if see { crate::stage::stage_rect(m) } else { m }
+}
+
+/// Lets the mouse through to whatever is behind a window.
+pub fn click_through(h: HWND, on: bool) {
+    let bits = (WS_EX_TRANSPARENT | WS_EX_LAYERED).0 as isize;
+    unsafe {
+        let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, if on { ex | bits } else { ex & !bits });
+    }
+}
+
 /// No taskbar button, no border, no corners: just what the page draws.
 pub fn plain(h: HWND) {
     unsafe {
@@ -176,8 +190,7 @@ fn abd(h: HWND) -> APPBARDATA {
 
 impl Layout {
     /// Reserves a strip along an edge and returns where it ended up.
-    fn reserve(&mut self, h: HWND, m: &Mon, edge: Edge, height: f64) -> RECT {
-        let px = (height * m.scale).round() as i32;
+    fn reserve(&mut self, h: HWND, m: &Mon, edge: Edge, px: i32) -> RECT {
         let mut d = abd(h);
         unsafe {
             if self.appbars.insert(h.0 as isize) {
@@ -198,7 +211,11 @@ impl Layout {
     }
 
     pub fn apply(&mut self, app: &AppHandle, mons: &[Mon]) {
-        let cfg = app.state::<Shared>().lock().unwrap().config.clone();
+        let (cfg, see) = {
+            let st = app.state::<Shared>();
+            let s = st.lock().unwrap();
+            (s.config.clone(), s.wallpaper)
+        };
         // A restarted Explorer has forgotten the reserved strips.
         let ex = taskbar::explorer_tray().0 as isize;
         if ex != self.explorer {
@@ -232,11 +249,18 @@ impl Layout {
                 }
                 strip(m, cfg.bar.edge, cfg.bar.height)
             } else {
-                self.reserve(bar, m, cfg.bar.edge, cfg.bar.height)
+                self.reserve(bar, m, cfg.bar.edge, (cfg.bar.height * m.scale).round() as i32)
             };
+            // With the taskbar gone, maximized apps would fill the whole monitor. Wallpaper
+            // Engine takes that for a fullscreen app and freezes the wallpaper, and Frosty
+            // would keep the dock away. One line of pixels at the dock's edge prevents both.
+            if cfg.bar.auto_hide || cfg.bar.edge != cfg.dock.edge {
+                self.reserve(dock, m, cfg.dock.edge, 1);
+            }
+            let hr = home_rect(m.rect, see);
             place(bar, br, HWND_TOPMOST);
-            place(home, m.rect, HWND_BOTTOM);
-            self.placed.insert(label("home"), m.rect);
+            place(home, hr, HWND_BOTTOM);
+            self.placed.insert(label("home"), hr);
             self.placed.insert(label("bar"), br);
             let was = old.get(i);
             let s = Screen {
@@ -246,6 +270,9 @@ impl Layout {
                 bar_state: was.map(|w| w.bar_state.clone()).unwrap_or(Dock::Hidden),
                 bar_boxes: was.map(|w| w.bar_boxes.clone()).unwrap_or_default(),
                 bar_rest: None,
+                home_hwnd: home.0 as isize,
+                tiles: was.map(|w| w.tiles.clone()).unwrap_or_default(),
+                clear: was.is_some_and(|w| w.clear && w.home_hwnd == home.0 as isize),
                 game: was.map(|w| w.game).unwrap_or(false),
                 dock_hwnd: dock.0 as isize,
                 dock_w: was.map(|w| w.dock_w).unwrap_or(400.0),

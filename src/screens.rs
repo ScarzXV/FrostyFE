@@ -35,6 +35,11 @@ pub struct Screen {
     pub bar_boxes: Vec<(f64, f64)>,
     /// When the mouse came to rest on the bar's edge.
     pub bar_rest: Option<Instant>,
+    pub home_hwnd: isize,
+    /// Everything clickable on the desktop: left, top, width, height in unscaled pixels.
+    pub tiles: Vec<[f64; 4]>,
+    /// The desktop is letting the mouse through to the wallpaper.
+    pub clear: bool,
 }
 pub static SCREENS: Mutex<Vec<Screen>> = Mutex::new(vec![]);
 /// Monitor whose dock has a window list open, or -1.
@@ -110,6 +115,12 @@ pub fn on_bar(s: &Screen, p: POINT) -> bool {
     inside(&s.bar, p) && (s.bar_boxes.is_empty() || s.bar_boxes.iter().any(|(a, b)| x >= a - 8.0 && x <= b + 8.0))
 }
 
+/// Is the mouse on a tile, or anything else on Frosty's desktop?
+pub fn on_tile(s: &Screen, p: POINT) -> bool {
+    let (x, y) = ((p.x - s.mon.rect.left) as f64 / s.mon.scale, (p.y - s.mon.rect.top) as f64 / s.mon.scale);
+    inside(&s.mon.rect, p) && s.tiles.iter().any(|[l, t, w, h]| x >= l - 6.0 && x <= l + w + 6.0 && y >= t - 6.0 && y <= t + h + 6.0)
+}
+
 /// Shows or hides the window behind a change of state, and tells its page.
 fn turn(app: &AppHandle, label: &str, event: &str, h: isize, from: &Dock, to: &Dock) {
     let h = HWND(h as *mut _);
@@ -137,12 +148,16 @@ pub fn spawn_dock(app: AppHandle) {
         let mut awake = false;
         let mut cfg = app.state::<crate::Shared>().lock().unwrap().config.clone();
         let mut read = Instant::now();
+        let (mut live, mut hooked) = (false, false);
         while !QUITTING.load(Relaxed) {
             let playing = crate::vitals::PAUSED.load(Relaxed);
-            std::thread::sleep(Duration::from_millis(if awake { 16 } else if playing { 120 } else { 33 }));
+            std::thread::sleep(Duration::from_millis(if awake { 16 } else if playing && !hooked { 120 } else { 33 }));
             if read.elapsed() > Duration::from_millis(500) {
                 read = Instant::now();
-                cfg = app.state::<crate::Shared>().lock().unwrap().config.clone();
+                let st = app.state::<crate::Shared>();
+                let s = st.lock().unwrap();
+                cfg = s.config.clone();
+                live = s.wallpaper && cfg.wallpaper_clicks;
             }
             let p = cursor();
             // Don't jump out while something is being dragged.
@@ -150,7 +165,15 @@ pub fn spawn_dock(app: AppHandle) {
             let now = Instant::now();
             awake = false;
             let mut list = SCREENS.lock().unwrap();
+            let mut flips = vec![];
             for (i, s) in list.iter_mut().enumerate() {
+                // Empty desktop belongs to the wallpaper, tiles to Frosty. Never changes under
+                // a held button, so drags of either kind finish where they started.
+                let clear = live && !on_tile(s, p);
+                if clear != s.clear && !held {
+                    s.clear = clear;
+                    flips.push((s.home_hwnd, clear));
+                }
                 let always = !cfg.dock.auto_hide;
                 let next = if s.full {
                     (s.dock != Dock::Hidden).then_some(Dock::Hidden)
@@ -194,6 +217,18 @@ pub fn spawn_dock(app: AppHandle) {
                 awake |= s.bar_rest.is_some() || (s.bar_state != Dock::Hidden && !fixed);
                 awake |= s.dock != Dock::Hidden && !always;
             }
+            let clear = list.iter().any(|s| s.clear && inside(&s.mon.rect, p));
+            drop(list);
+            for (h, on) in flips {
+                crate::layout::click_through(HWND(h as *mut _), on);
+            }
+            // Frosty's own right-click menu still has to work out there. Its mouse hook only
+            // exists while the mouse is over bare desktop, so nothing else ever pays for it.
+            let want = (clear && crate::engine::on_desktop(p)) || crate::engine::RIGHT_DOWN.load(Relaxed);
+            if want != hooked {
+                hooked = want;
+                crate::engine::watch_mouse(want);
+            }
         }
     });
 }
@@ -207,10 +242,11 @@ pub fn spawn_glass(app: AppHandle) {
         let mut last: Vec<Vec<u8>> = vec![];
         let mut calm = 0u32;
         let (mut looks, mut spent) = (0u32, Duration::ZERO);
+        let mut cost = Duration::ZERO;
         while !QUITTING.load(Relaxed) {
             // Reading the screen makes the graphics card stop and wait, so do it sparingly: the
             // colors under heavy blur drift slowly anyway.
-            std::thread::sleep(Duration::from_millis(if calm > 4 { 2500 } else { 700 }));
+            std::thread::sleep(Duration::from_millis(if calm > 4 { 2500 } else { 700 }).max(cost * 15));
             let list: Vec<(RECT, f64, bool)> = SCREENS.lock().unwrap().iter().map(|s| (s.bar, s.mon.scale, s.bar_state != Dock::Shown)).collect();
             last.resize(list.len(), vec![]);
             let (mut moved, mut looked) = (false, false);
@@ -242,7 +278,8 @@ pub fn spawn_glass(app: AppHandle) {
             }
             calm = if moved { 0 } else { calm + 1 };
             looks += 1;
-            spent += t.elapsed();
+            cost = t.elapsed();
+            spent += cost;
             if looks == 20 || looks == 2000 {
                 crate::log!("speed", "reading the wallpaper takes {:?} each time", spent / looks);
             }
@@ -259,11 +296,16 @@ mod tests {
         let s = Screen {
             bar: RECT { left: 0, top: 0, right: 3440, bottom: 70 }, mon: m, dock_hwnd: 0, dock_w: 0.0, dock: Dock::Hidden, full: false, game: false,
             bar_hwnd: 0, bar_state: Dock::Shown, bar_boxes: vec![(12.0, 190.0), (1100.0, 1650.0)], bar_rest: None,
+            home_hwnd: 0, tiles: vec![[24.0, 80.0, 120.0, 130.0]], clear: false,
         };
         let at = |x, y| on_bar(&s, POINT { x, y });
         assert!(at(100, 30) && at(1500, 60)); // on boxes, in real pixels
         assert!(!at(600, 30)); // a browser tab behind the gap
         assert!(!at(100, 71)); // below the bar
+        // Tiles are Frosty's; the space around them is the wallpaper's.
+        let tile = |x, y| on_tile(&s, POINT { x, y });
+        assert!(tile(100, 200) && tile(180, 262)); // in real pixels
+        assert!(!tile(195, 200) && !tile(100, 280) && !tile(-20, 200));
     }
     #[test]
     fn dock_gesture() {

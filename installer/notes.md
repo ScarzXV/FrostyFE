@@ -1,16 +1,13 @@
-The first public beta of FrostyFE, a frosted-glass front end for your Windows desktop.
+A bug fix update for live wallpapers. If you already have Frosty, it updates itself.
 
-**To install:** download `FrostyFE-Setup.exe` below and run it. It adds Microsoft WebView2 if your PC needs it. Windows may show a "protected your PC" warning because the installer isn't signed yet: choose **More info > Run anyway**.
+**Fixed**
+- Clicks and mouse effects now reach interactive Wallpaper Engine wallpapers, in the empty space around your tiles
+- Wallpapers no longer pause because Frosty or a maximized app was mistaken for a fullscreen one
+- The dock now works over apps that fill the whole screen when maximized, such as Discord
+- Menus and the top bar are lighter on slower graphics cards, so the wallpaper behind them stays smooth
 
-**What's in it**
-- Floating dock and top bar that hide themselves and appear at the screen edges
-- Centered Start on the Windows key, with search, files and tasks
-- Your own desktop tiles and folders, with custom colors, sizes and pictures
-- Processor, memory, graphics and network numbers, plus music controls, at the top
-- Works with Wallpaper Engine and several monitors
-- Animations pause while a game is fullscreen
-- Updates itself from here
+**New here?** Download `FrostyFE-Setup.exe` below and run it. Windows may show a "protected your PC" warning because the installer isn't signed yet: choose **More info > Run anyway**.
 
-**It's a beta**, so expect rough edges. Closing Frosty from the snowflake menu brings your normal desktop back. If it ever gets stuck, press **Ctrl+Alt+Shift+F**. The log in Frosty's `logs` folder helps when reporting a problem.
+**If a wallpaper still freezes:** in Wallpaper Engine's settings, under Performance, check what "Other application focused", "maximized" and "fullscreen" are set to. "Keep running" never pauses.
 
 Needs 64-bit Windows 10 or 11.

@@ -233,14 +233,18 @@ pub fn matches(pin: &Pin, w: &Ident) -> bool {
 /// File name of the program a window belongs to, for decisions and the log.
 pub fn owner(h: HWND) -> String {
     let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    exe_path(pid).map(|p| file_name(&p).to_string()).unwrap_or_else(|| format!("pid {pid}"))
+}
+/// Full path of a running program, lowercase.
+pub fn exe_path(pid: u32) -> Option<String> {
     unsafe {
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return format!("pid {pid}") };
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut b = [0u16; 1024];
         let mut n = b.len() as u32;
         let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
         let _ = CloseHandle(p);
-        if ok { file_name(&String::from_utf16_lossy(&b[..n as usize]).to_lowercase()).to_string() } else { format!("pid {pid}") }
+        ok.then(|| String::from_utf16_lossy(&b[..n as usize]).to_lowercase())
     }
 }
 

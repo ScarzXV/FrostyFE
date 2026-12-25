@@ -165,6 +165,15 @@ async fn bar_boxes(window: WebviewWindow, boxes: Vec<(f64, f64)>) {
     }
 }
 
+/// Where the tiles are, so everything between them can belong to the wallpaper.
+#[tauri::command]
+async fn home_boxes(window: WebviewWindow, boxes: Vec<[f64; 4]>) {
+    let mut l = screens::SCREENS.lock().unwrap();
+    if let Some(s) = layout::index(window.label()).and_then(|i| l.get_mut(i)) {
+        s.tiles = boxes;
+    }
+}
+
 #[tauri::command]
 async fn all_apps() -> Vec<search::App> {
     search::all_apps()
@@ -510,7 +519,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(Mutex::new(State { config: cfg, theme, error, ..Default::default() }))
         .invoke_handler(tauri::generate_handler![
-            boot, note, icon, click_app, launch_app, focus_window, close_window, dock_size, bar_boxes, all_apps, search_for, open_result,
+            boot, note, icon, click_app, launch_app, focus_window, close_window, dock_size, bar_boxes, home_boxes, all_apps, search_for, open_result,
             reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,

@@ -62,6 +62,20 @@ function drawDesk() {
   });
   $("#more").hidden = !d.extra;
   $("#more").textContent = `${d.extra} more tiles`;
+  tellTiles();
+}
+/** Tells the app where the clickable things are. The space between belongs to the wallpaper. */
+let tilesWere = "";
+function tellTiles() {
+  const out = desk.data.items.map(i => {
+    const t = desk.tiles.get(i.path), [x, y] = spot(i.col, i.row);
+    return [x, y, t.offsetWidth, t.offsetHeight];
+  });
+  for (const e of [$("#more"), $(".error")]) if (e && !e.hidden) {
+    const r = e.getBoundingClientRect();
+    out.push([r.left, r.top, r.width, r.height]);
+  }
+  if (out.join() !== tilesWere) { tilesWere = out.join(); invoke("home_boxes", { boxes: out }); }
 }
 /** Click, double-click, right-click and drag for one tile. */
 function hold(t) {
@@ -157,5 +171,6 @@ VIEWS.home = {
 if (kind === "home") {
   me.listen("glide", e => document.documentElement.classList.toggle("away", e.payload));
   me.listen("desk", e => { if (e.payload) { desk.data = e.payload; if (cfg && $("#desk")) drawDesk(); } });
+  me.listen("unpick", () => pick(null));
   me.listen("ghost", e => { if (desk.data && $("#desk")) ghost(e.payload); });
 }
