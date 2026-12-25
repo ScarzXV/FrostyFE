@@ -1,0 +1,42 @@
+# Push a tag like v0.8.0 and GitHub builds that version and publishes its installer,
+# which is what "Check for updates" in Frosty looks for.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      T: x86_64-pc-windows-gnu
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag and app version must match
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$TAG" = "v$V" || { echo "The tag is $TAG but Cargo.toml says $V"; exit 1; }
+          grep -q "\"version\": \"$V\"" tauri.conf.json
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq mingw-w64 nsis osslsigncode
+          rustup toolchain install 1.97.0 --profile minimal --target "$T"
+          rustup default 1.97.0
+      - name: Build
+        run: cargo build --release --locked --target "$T"
+      - name: Installer
+        run: |
+          curl -fsSL --retry 3 -o webview.exe "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+          osslsigncode verify -in webview.exe 2>&1 | grep -q "O=Microsoft Corporation"
+          makensis -V2 -DVERSION="$V" -DBUILD="$PWD/target/$T/release" -DWEBVIEW="$PWD/webview.exe" -DOUT="$PWD/FrostyFE-Setup.exe" installer/FrostyFE.nsi
+      - name: Publish
+        run: |
+          # Shown as a release only once the installer is attached.
+          gh release create "$TAG" FrostyFE-Setup.exe --title "FrostyFE $V" --draft --notes "$(git log -1 --format=%b)"
+          gh release edit "$TAG" --draft=false --latest

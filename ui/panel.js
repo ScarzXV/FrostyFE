@@ -94,6 +94,38 @@ const SIZES = [["s", "Small"], ["m", "Medium"], ["l", "Large"]];
 const tint = (t, c) => { c ? t.style.setProperty("--c", c) : t.style.removeProperty("--c"); t.classList.toggle("tinted", !!c); };
 const option = (name, value, keep = true) => invoke("set_option", { name, value, keep });
 
+/** One button: checks, and if there's a newer Frosty, gets it, closes, installs and reopens. */
+let updateView = null;
+function updates(s) {
+  const text = el("span"), side = el("small"), bar = el("i", "fill");
+  const b = button("row update", "Check for updates", () => invoke("update_now", { key: null }), svg("update"), text, side, bar);
+  const ask = el("p", "say"), key = label(el("input", "rename"), "GitHub key"), form = el("div", "keybox");
+  key.type = "password"; key.placeholder = "Paste your key here"; key.autocomplete = "off"; key.spellcheck = false; key.maxLength = 300;
+  const save = () => { const k = key.value.trim(); if (!k) return key.focus(); key.value = ""; invoke("update_now", { key: k }); };
+  key.onkeydown = e => { if (e.key === "Enter") save(); };
+  form.append(ask, key, el("div", "foot",
+    button("chip", "Get a key from GitHub", () => { shut(); act("update_key"); }, "Get a key"),
+    button("chip go", "Save key and check", save, "Save")));
+  let was = null;
+  updateView = s => {
+    const busy = s.step === "busy";
+    text.textContent = busy ? s.text : s.step === "bad" ? "Try updating again" : "Check for updates";
+    side.textContent = busy ? (s.pct == null ? "" : s.pct + "%") : s.version;
+    bar.style.transform = `scaleX(${busy ? (s.pct ?? 0) / 100 : 0})`;
+    b.disabled = busy;
+    b.classList.toggle("getting", busy);
+    b.setAttribute("aria-label", text.textContent);
+    const line = busy || s.step === "idle" ? "" : s.text, shape = s.step + line;
+    ask.textContent = line; ask.hidden = !line;
+    ask.classList.toggle("fine", s.step === "good" || s.step === "key");
+    for (const k of [key, form.lastChild]) k.hidden = s.step !== "key";
+    if (was !== null && shape !== was) { refit(); if (s.step === "key") key.focus(); }
+    was = shape;
+  };
+  updateView(s);
+  return [b, form];
+}
+
 const PANELS = {
   // Right-click on a tile, or on a real file in Files.
   async item(p) {
@@ -250,7 +282,7 @@ const PANELS = {
     focusNext = () => find.focus();
     return [el("label", "filter wide", svg("search"), find), list, el("div", "foot", button("chip", "Cancel", shut, "Cancel"), go)];
   },
-  menu: p => [
+  menu: async p => [
     el("div", "tiles three",
       tile("apps", "Apps", () => invoke("open_stage", { page: "start" })),
       tile("search", "Search", () => invoke("open_stage", { page: "search" })),
@@ -260,6 +292,7 @@ const PANELS = {
     el("h3", "", "Make it yours"),
     row("brush", "Theme", () => act("edit_theme")),
     row("grid", "Layout", () => act("edit_layout")),
+    ...updates(await invoke("update_state")),
     el("div", "foot",
       button("chip", "Windows taskbar", () => { shut(); act("taskbar"); }, svg("bar"), el("span", "", p.taskbar ? "Hide taskbar" : "Show taskbar")),
       button("chip", "Close FrostyFE", () => { shut(); act("quit"); }, svg("power"), el("span", "", "Close Frosty"))),
@@ -359,7 +392,7 @@ function paintGlass() {
 async function openPanel(p) {
   turn = p.turn;
   focusNext = null;
-  panelVitals = trayGrid = null;
+  panelVitals = trayGrid = updateView = null;
   const kids = await PANELS[p.kind](p);
   if (!kids || turn !== p.turn) return;
   let sheet = $("#sheet");
@@ -390,6 +423,7 @@ if (kind === "panel") {
   me.listen("ring", e => glassTo(e.payload));
   me.listen("panel", e => openPanel(e.payload));
   me.listen("leave", () => { document.documentElement.classList.remove("in"); document.documentElement.classList.add("leave"); });
+  me.listen("update", e => updateView?.(e.payload));
   me.listen("tray", async () => { if (trayGrid && document.documentElement.classList.contains("in")) { const l = await invoke("tray_icons"); if (trayGrid) trayIcons(l); } });
   addEventListener("keydown", e => { if (e.key === "Escape") shut(); });
 }

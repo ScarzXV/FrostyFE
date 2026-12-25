@@ -44,6 +44,22 @@ Needs Rust (MSVC toolchain) and Microsoft Edge WebView2, which Windows 11 alread
 - While you're playing it, Frosty stops measuring and all but stops checking.
 - Drawing is done by the graphics card. The log names the one in use.
 
+## Installing and updating
+
+Run `FrostyFE-Setup.exe`. It adds Microsoft WebView2 if the PC doesn't have it, and needs no
+administrator password. Nothing else is needed: Frosty comes ready built.
+
+**Check for updates** is in the snowflake menu. If there's a newer version, Frosty downloads it,
+closes, installs it and opens again. If that fails, the old version comes back, and
+`logs\update.log` says why.
+
+While the repo is private, Frosty asks once for a GitHub key: a fine-grained token that can only
+read this one repo (**Contents: Read-only**). It's kept in Windows Credential Manager, not in any
+file. Keys run out after at most a year, and Frosty asks for a new one then.
+
+To release a version: change it in `Cargo.toml` and `tauri.conf.json`, commit, then push a tag
+such as `v0.8.0`. GitHub builds it and publishes the installer.
+
 ## When something's wrong
 
 Everything Frosty does is noted in `app\logs\frosty.log`, with the last five sessions kept.
@@ -94,5 +110,7 @@ Pins come from the Windows taskbar.
 - `src/taskbar.rs` hiding and restoring the Windows taskbar
 - `src/desktop.rs` tiles, the grid, Files, and every change to real files
 - `src/log.rs` the event log
+- `src/update.rs` Check for updates
+- `installer/` the installer, `.github/workflows/release.yml` what builds it
 - `src/config.rs` settings and themes
 - `ui/` everything you see, one file per part

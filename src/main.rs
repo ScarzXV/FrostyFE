@@ -17,6 +17,7 @@ mod stage;
 mod system;
 mod taskbar;
 mod tray;
+mod update;
 mod vitals;
 
 use serde_json::{json, Value};
@@ -427,6 +428,7 @@ async fn action(app: AppHandle, name: String) {
             let t = app.state::<Shared>().lock().unwrap().config.theme.clone();
             open(&config::theme_path(&t).to_string_lossy())
         }
+        "update_key" => open(&update::key_page(&app.state::<Shared>().lock().unwrap().config.update_repo.clone())),
         "taskbar" => {
             let want = !engine::TASKBAR_WANTED.load(Relaxed);
             engine::TASKBAR_WANTED.store(want, Relaxed);
@@ -442,6 +444,16 @@ async fn action(app: AppHandle, name: String) {
         "quit" => quit(&app),
         _ => {}
     }
+}
+
+#[tauri::command]
+async fn update_state() -> Value {
+    update::state()
+}
+/// Check for updates, and install one if there is one.
+#[tauri::command]
+async fn update_now(app: AppHandle, key: Option<String>) {
+    std::thread::spawn(move || update::run(&app, key));
 }
 
 pub fn fail(text: &str) {
@@ -469,6 +481,7 @@ fn main() {
     match args.get(1).map(|s| s.as_str()) {
         Some("--watchdog") => return taskbar::watchdog(args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0)),
         Some("--restore") => return taskbar::restore(),
+        Some("--close") => std::process::exit(!update::close_running() as i32),
         _ => {}
     }
     // One copy at a time.
@@ -480,6 +493,7 @@ fn main() {
     log::start();
     log!("app", "FrostyFE {} starting, WebView2 {}", env!("CARGO_PKG_VERSION"), tauri::webview_version().unwrap_or("missing".into()));
     config::ensure_files();
+    update::after_start();
     let (cfg, theme, error) = match config::load() {
         Ok((c, t)) => (c, t, String::new()),
         Err(e) => (config::Config::default(), serde_json::from_str(config::DEFAULT_THEME).unwrap(), e),
@@ -499,13 +513,14 @@ fn main() {
             reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
-            pick_icon, set_look, set_option, tidy, tile_create, tile_apps, tile_files, tile_move, tile_order
+            pick_icon, set_look, set_option, tidy, tile_create, tile_apps, tile_files, tile_move, tile_order, update_state, update_now
         ])
         .setup(move |app| {
             let (tx, rx) = std::sync::mpsc::channel();
             let _ = engine::TX.set(tx);
             let h = app.handle().clone();
             engine::spawn_hooks(h.clone());
+            update::listen_for_close(h.clone());
             // Windows are created off the main thread; doing it here can deadlock WebView2.
             std::thread::spawn(move || {
                 let a = h.clone();

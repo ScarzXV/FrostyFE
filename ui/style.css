@@ -242,6 +242,13 @@ button.box:active { transform: scale(.96); }
 .panel .say { padding: 0 10px 8px; color: var(--warm); white-space: normal; }
 .row.sure { background: color-mix(in srgb, var(--warm) 26%, transparent); }
 .row.sure svg { color: var(--warm); }
+.row.update { position: relative; overflow: hidden; }
+.row.update .fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--accent) 24%, transparent); transform: scaleX(0); transform-origin: left; transition: transform .25s; pointer-events: none; }
+.row.getting > svg { color: var(--accent); }
+.panel .say.fine { color: var(--dim); padding-left: 44px; }
+.keybox .rename { height: 40px; padding: 0 14px; border-radius: 15px; font-size: 14px; font-weight: 400; background: var(--tint-hover); }
+.keybox .rename:not(:focus) { box-shadow: none; }
+.keybox .foot { margin-top: 8px; }
 .gap { height: 8px; }
 .row > small { color: var(--dim); font-size: 12.5px; }
 .more svg:last-child { width: 15px; height: 15px; transition: transform .22s; }
