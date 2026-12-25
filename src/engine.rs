@@ -73,19 +73,8 @@ pub fn spawn_hooks(app: AppHandle) {
         }
         let _ = RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x46);
         let _ = RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x4C);
-        HOOK_THREAD.store(windows::Win32::System::Threading::GetCurrentThreadId(), Relaxed);
-        let mut mouse: Option<HHOOK> = None;
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-            if m.message == WATCH_MOUSE && m.hwnd.is_invalid() {
-                if let Some(h) = mouse.take() {
-                    let _ = UnhookWindowsHookEx(h);
-                }
-                if m.wParam.0 == 1 {
-                    mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(on_mouse), None, 0).ok();
-                }
-                continue;
-            }
             if m.message == WM_HOTKEY && m.wParam.0 == 2 {
                 describe(&app);
                 continue;
@@ -104,49 +93,12 @@ pub fn spawn_hooks(app: AppHandle) {
     });
 }
 
-// ---------- the mouse on bare desktop ----------
+// ---------- bare desktop ----------
 
-static HOOK_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-const WATCH_MOUSE: u32 = WM_APP + 1;
-/// A right-click that began on the desktop hasn't ended yet.
-pub static RIGHT_DOWN: AtomicBool = AtomicBool::new(false);
-
-pub fn watch_mouse(on: bool) {
-    unsafe {
-        let _ = PostThreadMessageW(HOOK_THREAD.load(Relaxed), WATCH_MOUSE, WPARAM(on as usize), LPARAM(0));
-    }
-}
 /// Is Windows' own desktop what the mouse would hit here?
 pub fn on_desktop(p: POINT) -> bool {
     let h = unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) };
     matches!(taskbar::class_of(h).as_str(), "Progman" | "WorkerW")
-}
-/// The wallpaper gets everything except the right button, which opens Frosty's menu instead
-/// of the Windows one.
-unsafe extern "system" fn on_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let m = w.0 as u32;
-    if code == HC_ACTION as i32 && matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_RBUTTONUP) {
-        let p = (*(l.0 as *const MSLLHOOKSTRUCT)).pt;
-        match m {
-            WM_RBUTTONUP if RIGHT_DOWN.swap(false, Relaxed) => {
-                if let Some(a) = KEY_APP.get().cloned() {
-                    std::thread::spawn(move || stage::open_panel(&a, &format!("home-{}", crate::screens::at_cursor()), "desk", Some("frosty:".into()), 0.0));
-                }
-                return LRESULT(1);
-            }
-            WM_RBUTTONDOWN if on_desktop(p) => {
-                RIGHT_DOWN.store(true, Relaxed);
-                return LRESULT(1);
-            }
-            WM_LBUTTONDOWN if on_desktop(p) => {
-                if let Some(a) = KEY_APP.get().cloned() {
-                    std::thread::spawn(move || layout::tell(&a, &["home"], "unpick", ()));
-                }
-            }
-            _ => {}
-        }
-    }
-    CallNextHookEx(None, code, w, l)
 }
 
 // ---------- the Windows key ----------

@@ -224,6 +224,15 @@ pub fn close(app: &AppHandle) {
 // ---------- panel ----------
 
 /// `x` is the button's center inside the calling window, in unscaled pixels.
+/// Frosty's desktop menu. One right-click can be noticed twice, by the page and by the thread
+/// that watches the mouse, and a second opening would close it again.
+pub fn desk_menu(app: &AppHandle, label: &str) {
+    static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    if LAST.lock().unwrap().replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(350)) {
+        return;
+    }
+    open_panel(app, label, "desk", Some("frosty:".into()), 0.0);
+}
 pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, x: f64) {
     // Right-click menus open at the mouse; the rest open at their button.
     let menu = matches!(kind, "item" | "desk" | "create" | "apps");

@@ -47,11 +47,18 @@ For 64-bit Windows 10 and 11.
 password. Windows may say it "protected your PC", because the installer isn't signed. Choose
 **More info > Run anyway**.
 
-Frosty keeps itself up to date. It looks for a new version every few hours (not during games),
-downloads it quietly, and installs it the next time you open Frosty. A dot on the snowflake means
-one is waiting. **Check for updates** in the snowflake menu does it all right away: Frosty closes,
-updates and opens again. If an update fails, the old version comes back, and `logs\update.log`
-says why. To only update by hand, set `auto_update` to `false` in `config.json`.
+Frosty looks for a new version every few hours (not during games) and shows a dot on the snowflake
+when there is one. Nothing is downloaded until you choose **Update and restart Frosty** in the
+snowflake menu: Frosty closes, a small window shows the update going in, and Frosty opens again. If
+it fails, the old version comes back, and `logs\update.log` says why. To stop it looking, set
+`auto_update` to `false` in `config.json`.
+
+### What Frosty does on your PC, and why
+
+- Listens for the Windows key, to open its Start instead. Other keys are passed on, never stored or sent.
+- Reads the colors around its own menus from the screen, to draw the frosted glass. They're never saved.
+- Runs a small second copy of itself that brings the taskbar back if Frosty ever crashes.
+- Goes online for one thing of its own: looking for updates here on GitHub.
 
 ## When something's wrong
 
@@ -110,7 +117,7 @@ then on GitHub choose **Actions > Release > Run workflow**. It builds the instal
 - `src/taskbar.rs` hiding and restoring the Windows taskbar
 - `src/desktop.rs` tiles, the grid, Files, and every change to real files
 - `src/log.rs` the event log
-- `src/update.rs` automatic updates
+- `src/update.rs` updates
 - `installer/` the installer, `.github/workflows/release.yml` what builds it
 - `src/config.rs` settings and themes
 - `ui/` everything you see, one file per part

@@ -287,6 +287,9 @@ async fn close_stage(app: AppHandle) {
 }
 #[tauri::command]
 async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64) {
+    if kind == "desk" && window.label().starts_with("home") {
+        return stage::desk_menu(&app, window.label());
+    }
     stage::open_panel(&app, window.label(), &kind, id, x)
 }
 #[tauri::command]
@@ -489,7 +492,6 @@ fn main() {
     match args.get(1).map(|s| s.as_str()) {
         Some("--watchdog") => return taskbar::watchdog(args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0)),
         Some("--restore") => return taskbar::restore(),
-        Some("--close") => std::process::exit(!update::close_running() as i32),
         _ => {}
     }
     // One copy at a time.
@@ -511,9 +513,7 @@ fn main() {
     if !error.is_empty() {
         log!("WARN", "settings not used: {error}");
     }
-    if update::at_start(cfg.auto_update) {
-        return;
-    }
+    update::at_start();
     taskbar::spawn_watchdog();
 
     let app = tauri::Builder::default()

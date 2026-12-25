@@ -148,10 +148,10 @@ pub fn spawn_dock(app: AppHandle) {
         let mut awake = false;
         let mut cfg = app.state::<crate::Shared>().lock().unwrap().config.clone();
         let mut read = Instant::now();
-        let (mut live, mut hooked) = (false, false);
+        let (mut live, mut bare, mut left, mut right) = (false, false, false, None::<isize>);
         while !QUITTING.load(Relaxed) {
             let playing = crate::vitals::PAUSED.load(Relaxed);
-            std::thread::sleep(Duration::from_millis(if awake { 16 } else if playing && !hooked { 120 } else { 33 }));
+            std::thread::sleep(Duration::from_millis(if awake { 16 } else if playing && !bare { 120 } else { 33 }));
             if read.elapsed() > Duration::from_millis(500) {
                 read = Instant::now();
                 let st = app.state::<crate::Shared>();
@@ -169,8 +169,8 @@ pub fn spawn_dock(app: AppHandle) {
             for (i, s) in list.iter_mut().enumerate() {
                 // Empty desktop belongs to the wallpaper, tiles to Frosty. Never changes under
                 // a held button, so drags of either kind finish where they started.
-                let clear = live && !on_tile(s, p);
-                if clear != s.clear && !held {
+                let clear = live && !on_tile(s, p) && right != Some(s.home_hwnd);
+                if clear != s.clear && (!held || right.is_some()) {
                     s.clear = clear;
                     flips.push((s.home_hwnd, clear));
                 }
@@ -217,18 +217,33 @@ pub fn spawn_dock(app: AppHandle) {
                 awake |= s.bar_rest.is_some() || (s.bar_state != Dock::Hidden && !fixed);
                 awake |= s.dock != Dock::Hidden && !always;
             }
-            let clear = list.iter().any(|s| s.clear && inside(&s.mon.rect, p));
+            let home = list.iter().position(|s| (s.clear || right == Some(s.home_hwnd)) && inside(&s.mon.rect, p)).map(|i| (i, list[i].home_hwnd));
             drop(list);
             for (h, on) in flips {
                 crate::layout::click_through(HWND(h as *mut _), on);
             }
-            // Frosty's own right-click menu still has to work out there. Its mouse hook only
-            // exists while the mouse is over bare desktop, so nothing else ever pays for it.
-            let want = (clear && crate::engine::on_desktop(p)) || crate::engine::RIGHT_DOWN.load(Relaxed);
-            if want != hooked {
-                hooked = want;
-                crate::engine::watch_mouse(want);
+            // Out there the wallpaper gets the mouse, but the right button still opens Frosty's
+            // menu: as it goes down, Frosty's desktop steps back in, so the release lands on it.
+            let down = unsafe { GetAsyncKeyState(VK_RBUTTON.0 as i32) } < 0;
+            bare = home.is_some() && (right.is_some() || crate::engine::on_desktop(p));
+            match (right, home) {
+                (None, Some((_, h))) if bare && down => {
+                    crate::layout::click_through(HWND(h as *mut _), false);
+                    right = Some(h);
+                }
+                (Some(_), at) if !down => {
+                    right = None;
+                    if let Some((i, _)) = at {
+                        crate::stage::desk_menu(&app, &format!("home-{i}"));
+                    }
+                }
+                _ => {}
             }
+            if bare && held && !left {
+                crate::layout::tell(&app, &["home"], "unpick", ());
+            }
+            left = held;
+            awake |= bare;
         }
     });
 }

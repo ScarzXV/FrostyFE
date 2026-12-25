@@ -1,4 +1,5 @@
-; FrostyFE installer. Also what "Check for updates" runs: /S /UPDATE /D=<folder Frosty is in>
+; FrostyFE installer. Also what updating runs: /UPDATE /D=<folder Frosty is in>, which goes
+; straight to the progress window.
 ; Build:  makensis -DVERSION=0.8.0 -DBUILD=<folder with the built app> -DWEBVIEW=<Microsoft's WebView2 setup> FrostyFE.nsi
 Unicode true
 ManifestDPIAware true
@@ -45,10 +46,14 @@ VIAddVersionKey LegalCopyright "ScarzXV"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\FrostyFE.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Frosty now"
 !define MUI_COMPONENTSPAGE_NODESC
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdating
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdating
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdating
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfUpdating
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -106,9 +111,34 @@ Function .onInit
   ${GetOptions} $R0 "/UPDATE" $R1
   ${IfNot} ${Errors}
     StrCpy $Updating 1
+    SetAutoClose true
   ${EndIf}
   ClearErrors
 FunctionEnd
+Function SkipIfUpdating
+  ${If} $Updating == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Asks a running Frosty to close, and waits. $1 = 0 when none is left.
+!macro CloseFrosty
+  System::Call 'kernel32::OpenEventW(i 2, i 0, w "FrostyFE-close") p .r2'
+  ${If} $2 P<> 0
+    System::Call 'kernel32::SetEvent(p r2)'
+    System::Call 'kernel32::CloseHandle(p r2)'
+  ${EndIf}
+  StrCpy $1 1
+  ${For} $3 1 80
+    System::Call 'kernel32::OpenMutexW(i 0x100000, i 0, w "FrostyFE-running") p .r2'
+    ${If} $2 P= 0
+      StrCpy $1 0
+      ${ExitFor}
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(p r2)'
+    Sleep 100
+  ${Next}
+!macroend
 
 Section "FrostyFE" SecApp
   SectionIn RO
@@ -139,7 +169,7 @@ Section "FrostyFE" SecApp
 
   ${Do}
     !insertmacro Note "Closing Frosty if it's open"
-    ExecWait '"$PLUGINSDIR\new\FrostyFE.exe" --close' $1
+    !insertmacro CloseFrosty
     StrCpy $2 0
     ${If} $1 == 0
       ; Its helper puts the taskbar back a moment later, and holds the file until then.
@@ -235,7 +265,7 @@ Section "-reopen"
 SectionEnd
 
 Section "Uninstall"
-  ExecWait '"$INSTDIR\FrostyFE.exe" --close' $1
+  !insertmacro CloseFrosty
   ${If} $1 != 0
     MessageBox MB_ICONSTOP "Frosty is still open. Close it from the snowflake menu, then try again." /SD IDOK
     SetErrorLevel 2

@@ -1,6 +1,7 @@
-//! Updates from GitHub. Frosty looks for a newer release by itself, downloads its installer
-//! quietly and checks it arrived intact. It's installed the next time Frosty starts, or right
-//! away from the snowflake menu: Frosty closes, the installer swaps the files and reopens it.
+//! Updates from GitHub. Frosty looks for a newer release now and then and says so with a dot.
+//! Nothing is downloaded or installed until you choose it in the snowflake menu: then Frosty
+//! gets the installer, checks it arrived intact and closes, and the installer, in its own
+//! window, swaps the files and opens Frosty again.
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,7 +13,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::core::w;
-use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -20,7 +20,7 @@ const API: &str = "https://api.github.com";
 const SETUP: &str = "FrostyFE-Setup.exe";
 const LARGEST: u64 = 200_000_000;
 
-/// What the menu shows. `step` is idle, busy, good, bad or ready (downloaded, not installed).
+/// What the menu shows. `step` is idle, busy, good, bad or ready (there is a newer one).
 #[derive(Clone, Serialize, Debug, PartialEq)]
 pub struct Status {
     step: &'static str,
@@ -177,7 +177,7 @@ fn install(version: &str) -> Result<(), Fail> {
     let _ = std::fs::remove_file(probe);
     std::fs::write(folder().join("installing"), version).map_err(|_| other("Couldn't save the update. Is the drive full?"))?;
     // The installer reads everything after /D= as the folder, so it goes last and unquoted.
-    let started = std::process::Command::new(setup()).raw_arg(format!("/S /UPDATE /D={}", here.display())).current_dir(folder()).spawn();
+    let started = std::process::Command::new(setup()).raw_arg(format!("/UPDATE /D={}", here.display())).current_dir(folder()).spawn();
     if started.is_err() {
         let _ = std::fs::remove_file(folder().join("installing"));
         return Err(other("Windows wouldn't start the update."));
@@ -186,26 +186,17 @@ fn install(version: &str) -> Result<(), Fail> {
     Ok(())
 }
 
-/// At startup, before anything is on screen: sees how the last update went, then installs one
-/// that's waiting. True means the installer has taken over and will open Frosty again.
-pub fn at_start(auto: bool) -> bool {
-    let (doing, failed) = (folder().join("installing"), folder().join("failed"));
-    if let Ok(v) = std::fs::read_to_string(&doing) {
-        let _ = std::fs::remove_file(doing);
-        let ok = v == VERSION;
-        crate::log!("update", "{}", if ok { format!("now on {v}") } else { format!("{v} did not install; still on {VERSION}") });
-        let _ = std::fs::remove_file(folder().join("ready.json"));
-        let _ = std::fs::remove_file(setup());
-        // One that didn't install isn't tried again by itself, or it could go round forever.
-        let _ = if ok { std::fs::remove_file(failed) } else { std::fs::write(failed, &v) };
-        let text = if ok { "Just updated".into() } else { format!("{v} didn't install. Try again.") };
-        *NOW.lock().unwrap() = Status { step: if ok { "good" } else { "bad" }, text, pct: None };
-        return false;
-    }
-    match waiting() {
-        Some(v) if auto => install(&v).map_err(|e| crate::log!("update", "stopped: {e}")).is_ok(),
-        _ => false,
-    }
+/// At startup: sees how the last update went.
+pub fn at_start() {
+    let doing = folder().join("installing");
+    let Ok(v) = std::fs::read_to_string(&doing) else { return };
+    let _ = std::fs::remove_file(doing);
+    let _ = std::fs::remove_file(folder().join("ready.json"));
+    let _ = std::fs::remove_file(setup());
+    let ok = v == VERSION;
+    crate::log!("update", "{}", if ok { format!("now on {v}") } else { format!("{v} did not install; still on {VERSION}") });
+    let text = if ok { "Just updated".into() } else { format!("{v} didn't install. Try again.") };
+    *NOW.lock().unwrap() = Status { step: if ok { "good" } else { "bad" }, text, pct: None };
 }
 
 // ---------- by itself ----------
@@ -226,10 +217,10 @@ pub fn spawn(app: AppHandle) {
                 (s.config.auto_update, s.config.update_repo.clone())
             };
             if auto && !BUSY.swap(true, AcqRel) {
-                match quietly(&repo) {
+                match look(&repo) {
                     Ok(Some(v)) => {
-                        crate::log!("update", "{v} is ready for the next start");
-                        say(&app, "ready", &format!("{v} is ready. It installs the next time Frosty opens, or now if you like."), None);
+                        crate::log!("update", "{v} is out");
+                        say(&app, "ready", &format!("{v} is out. Frosty closes, updates and opens again."), None);
                     }
                     Ok(None) => {}
                     Err(e) => crate::log!("update", "looked, but: {e}"),
@@ -239,14 +230,8 @@ pub fn spawn(app: AppHandle) {
         }
     });
 }
-fn quietly(repo: &str) -> Result<Option<String>, Fail> {
-    let hub = Hub::new(API, repo)?;
-    let Some(r) = hub.latest()?.filter(|r| newer(&r.version, VERSION)) else { return Ok(None) };
-    if std::fs::read_to_string(folder().join("failed")).is_ok_and(|v| v == r.version) {
-        return Ok(None);
-    }
-    fetch(&hub, &r, |_| {})?;
-    Ok(Some(r.version))
+fn look(repo: &str) -> Result<Option<String>, Fail> {
+    Ok(Hub::new(API, repo)?.latest()?.map(|r| r.version).filter(|v| newer(v, VERSION)))
 }
 
 // ---------- the button ----------
@@ -292,36 +277,8 @@ fn go(app: &AppHandle) -> Result<(), Fail> {
 
 // ---------- closing from outside ----------
 
-const RUNNING: windows::core::PCWSTR = w!("FrostyFE-running");
 const CLOSE: windows::core::PCWSTR = w!("FrostyFE-close");
-fn running() -> bool {
-    unsafe {
-        match OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, RUNNING) {
-            Ok(h) => {
-                let _ = CloseHandle(h);
-                true
-            }
-            Err(_) => false,
-        }
-    }
-}
-/// `FrostyFE.exe --close`, used by the installer: asks a running Frosty to close properly and
-/// waits for it. True when none is left.
-pub fn close_running() -> bool {
-    unsafe {
-        if let Ok(h) = OpenEventW(EVENT_MODIFY_STATE, false, CLOSE) {
-            let _ = SetEvent(h);
-            let _ = CloseHandle(h);
-        }
-    }
-    for _ in 0..80 {
-        if !running() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    false
-}
+/// The installer asks a running Frosty to close properly through this event.
 pub fn listen_for_close(app: AppHandle) {
     std::thread::spawn(move || unsafe {
         let Ok(h) = CreateEventW(None, true, false, CLOSE) else { return };
@@ -403,12 +360,11 @@ mod tests {
         assert!(!setup().exists() && waiting().is_none());
         assert!(Hub::new(&at, "a/other").ok().unwrap().latest().is_err());
 
-        // An update that didn't take is noted, cleared away and not tried again.
+        // The next start notes how it went and clears up.
         std::fs::write(folder().join("installing"), "9.10.0").unwrap();
-        assert!(!at_start(true) && !folder().join("installing").exists());
-        assert_eq!(std::fs::read_to_string(folder().join("failed")).unwrap(), "9.10.0");
-        std::fs::write(folder().join("installing"), VERSION).unwrap();
-        assert!(!at_start(true) && !folder().join("failed").exists());
+        at_start();
+        assert!(!folder().join("installing").exists() && !folder().join("ready.json").exists());
+        assert_eq!(state()["step"], "bad");
         let _ = std::fs::remove_dir_all(folder());
     }
     #[test]
