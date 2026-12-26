@@ -1,28 +1,297 @@
 "use strict";
 // The Settings page, and the short intro shown the first time Frosty starts.
 const HEAR = [["hover", "Hover"], ["tap", "Click"], ["open", "Open"], ["slide", "Slide"], ["drop", "Drop"], ["done", "Finished"]];
-/** Each tab: [id, icon, name, line under the title, what goes in it]. `soon` marks a placeholder. */
-const soon = (...list) => () => [el("div", "soon", svg("frost"), el("strong", "", "Coming soon"), el("p", "", "This is where you'll find:"), el("div", "tags", ...list.map(t => el("span", "", t))))];
+// ---------- controls ----------
+const put = (name, value, keep = true) => invoke("set_option", { name, value, keep }).catch(e => { note("setting " + name + ": " + e); sound("no"); });
+const words = (text, hint) => el("span", "words", el("em", "", text), hint && el("small", "", hint));
+const part = (title, ...kids) => el("section", "part", title && el("h3", "", title), ...kids);
+/** A line with its name on the left and whatever changes it on the right. */
+const line = (text, hint, control) => el("div", "set", words(text, hint), control);
+function sw(text, hint, on, set) {
+  const b = button("row flip set", text, () => { on = !on; b.setAttribute("aria-pressed", on); set(on); }, words(text, hint), el("i", "knob"));
+  b.setAttribute("aria-pressed", on);
+  return b;
+}
+/** Shows the change while it moves, saves when it's let go. */
+function slide(text, hint, name, now, [min, max, step], show = v => v) {
+  const r = label(el("input"), text), out = el("output"), send = eased((v, keep) => put(name, v, !!keep));
+  r.type = "range"; r.min = min; r.max = max; r.step = step; r.value = now;
+  const paint = () => { out.textContent = show(+r.value); r.style.setProperty("--v", (r.value - min) / (max - min)); };
+  r.oninput = () => { paint(); send(+r.value, false); };
+  r.onchange = () => send(+r.value, true);
+  paint();
+  return line(text, hint, el("div", "vol", r, out));
+}
+const pickOne = (text, hint, options, now, set) => line(text, hint, choice(options, now, set));
+/** A round swatch that opens a color picker. */
+function swatch(name, now, set) {
+  const i = label(el("input", "swatch"), name), send = eased(set);
+  i.type = "color"; i.value = now;
+  i.oninput = () => send(i.value, false);
+  i.onchange = () => send(i.value, true);
+  return i;
+}
+const colorLine = (text, hint, name, now) => line(text, hint, swatch(text, now, (v, keep) => put(name, v, !!keep)));
+const later = (...list) => el("div", "later", el("h3", "", "On the way"), el("div", "tags", ...list.map(t => el("span", "", t))));
+/** Puts a tab back to how it came. Asks once more first. */
+function resetTab(id) {
+  const b = button("chip reset", "Reset this tab", async () => {
+    if (!b.classList.contains("sure")) {
+      b.classList.add("sure"); b.lastChild.textContent = "Reset it all?";
+      return setTimeout(() => { b.classList.remove("sure"); b.lastChild.textContent = "Reset this tab"; }, 3000);
+    }
+    await invoke("reset_options", { tab: id }).catch(e => note("reset: " + e));
+    sound("done");
+    setTimeout(() => settingsTab(id), 60); // after the new settings have arrived
+  }, svg("undo"), el("span", "", "Reset this tab"));
+  return b;
+}
+const pct = v => Math.round(v * 100) + "%", px = v => v + " px", secs2 = v => (v / 1000).toFixed(2) + " s";
+const fadeOf = c => +(/,\s*([\d.]+)\s*\)\s*$/.exec(c)?.[1] ?? 0);
+const hexOf = c => c.startsWith("#") ? c.slice(0, 7) : "#" + (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(n => Math.round(n).toString(16).padStart(2, "0")).join("");
+const EDGES = [["top", "Top"], ["bottom", "Bottom"]];
+
+// ---------- tabs ----------
+const FONTS = ["Segoe UI Variable Display", "Bahnschrift", "Calibri", "Candara", "Corbel", "Trebuchet MS", "Georgia", "Consolas"];
+function fontPart() {
+  const now = /^'([^']+)'/.exec(theme.font)?.[1], own = label(el("input", "typed"), "Any other font");
+  const list = el("div", "tags fonts");
+  const use = async f => { await put("theme.font", f); mark(f); };
+  const mark = f => { for (const b of list.children) b.setAttribute("aria-pressed", b.font === f); own.value = FONTS.includes(f) ? "" : f; };
+  for (const f of FONTS) {
+    const b = button("chip", "Font " + f, () => use(f), f === FONTS[0] ? "Windows" : f);
+    b.font = f; b.style.fontFamily = `'${f}'`;
+    list.append(b);
+  }
+  own.type = "text"; own.placeholder = "Or type any font you have"; own.maxLength = 60; own.spellcheck = false;
+  own.onchange = () => own.value.trim() && use(own.value.trim());
+  mark(now || FONTS[0]);
+  return part("Font", list, own);
+}
+function lookTab() {
+  const g = theme.glass, p = theme.panel;
+  return [
+    part("Accent color", colors(cfg.accent, (c, keep) => put("accent", c, !!keep))),
+    part("Text",
+      colorLine("Main text", "", "theme.text", hexOf(theme.text)),
+      colorLine("Quiet text", "Hints and labels", "theme.text_dim", hexOf(theme.text_dim)),
+      colorLine("Warm color", "Warnings and busy numbers", "theme.warm", hexOf(theme.warm))),
+    fontPart(),
+    part("Glass",
+      slide("Frost", "How milky the glass is", "theme.glass", fadeOf(g.tint), [0, .4, .01], pct),
+      slide("Edge light", "The glow along the top edge", "theme.edge", fadeOf(g.edge), [0, .6, .01], pct),
+      slide("Menu blur", "", "theme.blur", g.blur, [0, 60, 1]),
+      slide("Menu color", "How much wallpaper color comes through", "theme.saturation", g.saturation, [50, 260, 5], v => v + "%"),
+      slide("Menu darkness", "", "theme.panel_tint", fadeOf(p.tint), [0, .95, .01], pct),
+      slide("Page dimming", "Behind Start, Files and this page", "theme.stage_dim", theme.stage_dim, [0, .9, .01], pct)),
+    part("Shape",
+      slide("Bar corners", "", "theme.radius", g.radius, [0, 20, 1], px),
+      slide("Menu corners", "Pages follow along", "theme.panel_radius", p.radius, [0, 44, 1], px),
+      slide("Menu shadow", "", "theme.shadow", fadeOf(p.shadow), [0, .8, .01], pct)),
+    part("Motion", pickOne("Animation speed", "", [[0, "Off"], [.6, "Calm"], [1, "Normal"], [1.6, "Quick"]], theme.motion, v => put("theme.motion", v))),
+    later("Light and dark", "Color from your wallpaper", "Save and share themes"), resetTab("look"),
+  ];
+}
+
+/** A small picture of the bar and dock as they're set up now. */
+function barPreview() {
+  const box = el("div", "mini barmini");
+  prefs.live = () => {
+    const c = cfg, k = .3, zone = l => el("span", "", ...l.map(m => el("b", "m-" + m)));
+    const bar = el("i", "pbar " + c.bar.edge, zone(c.bar.left), zone(c.bar.center), zone(c.bar.right));
+    const dock = el("i", "pdock " + c.dock.edge, ...[0, .35, 1, .35, 0].map(n => {
+      const b = el("b"), s = c.dock.icon_size * k * (1 + (c.dock.magnify - 1) * n);
+      b.style.width = b.style.height = s + "px";
+      return b;
+    }));
+    bar.style.setProperty("--h", c.bar.height * k + "px");
+    bar.style.padding = `0 ${theme.margin * k + 4}px`;
+    box.style.setProperty("--pg", Math.max(1, theme.gap * k) + "px");
+    if (c.bar.edge === "top" && c.dock.edge === "top") dock.style.top = c.bar.height * k + 6 + "px";
+    box.replaceChildren(bar, dock);
+  };
+  prefs.live();
+  return box;
+}
+const PARTS = { menu: "Snowflake", search: "Search", title: "Window title", vitals: "Stats and music", clock: "Clock", tray: "Quick panel" };
+/** Drag the bar's pieces between left, middle, right and off. Arrow keys work too. */
+function partsEditor() {
+  const zones = [["left", "Left"], ["center", "Middle"], ["right", "Right"], ["off", "Not shown"]], box = el("div", "zones");
+  const used = [...cfg.bar.left, ...cfg.bar.center, ...cfg.bar.right];
+  const at = { left: cfg.bar.left, center: cfg.bar.center, right: cfg.bar.right, off: Object.keys(PARTS).filter(k => !used.includes(k)) };
+  const spots = {};
+  const save = () => {
+    const read = k => [...spots[k].children].map(c => c.piece);
+    return put("bar.parts", { left: read("left"), center: read("center"), right: read("right") });
+  };
+  const chip = k => {
+    const c = button("chip piece", PARTS[k], () => {}, PARTS[k]);
+    c.piece = k; c.dataset.quiet = "";
+    const home = () => { c.style.transform = ""; c.classList.remove("held"); };
+    const place = (zone, before) => {
+      if (zone === spots.off && k === "menu") { sound("no"); c.classList.add("nope"); return setTimeout(() => c.classList.remove("nope"), 450); }
+      zone.insertBefore(c, before);
+      sound("drop");
+      save();
+    };
+    c.onpointerdown = e => {
+      if (e.button) return;
+      const x = e.clientX, y = e.clientY;
+      let moved = false;
+      c.setPointerCapture(e.pointerId);
+      c.onpointermove = m => {
+        if (!moved && Math.hypot(m.clientX - x, m.clientY - y) < 5) return;
+        if (!moved) { moved = true; c.classList.add("held"); sound("lift"); }
+        c.style.transform = `translate(${m.clientX - x}px, ${m.clientY - y}px) scale(1.05)`;
+        const over = zoneAt(m);
+        for (const z of Object.values(spots)) z.parentNode.classList.toggle("over", z === over);
+      };
+      c.onpointerup = c.onpointercancel = u => {
+        c.onpointermove = c.onpointerup = c.onpointercancel = null;
+        for (const z of Object.values(spots)) z.parentNode.classList.remove("over");
+        const zone = moved && u.type === "pointerup" && zoneAt(u);
+        home();
+        if (!zone) return;
+        place(zone, [...zone.children].find(o => { if (o === c) return false; const r = o.getBoundingClientRect(); return u.clientY < r.bottom && (u.clientY < r.top || u.clientX < r.left + r.width / 2); }) || null);
+      };
+    };
+    c.onkeydown = e => {
+      const dx = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!dx) return;
+      e.stopPropagation(); e.preventDefault();
+      const next = dx < 0 ? c.previousSibling : c.nextSibling, order = Object.values(spots), z = order[order.indexOf(c.parentNode) + dx];
+      if (next) place(c.parentNode, dx < 0 ? next : next.nextSibling); else if (z) place(z, dx < 0 ? null : z.firstChild);
+      c.focus();
+    };
+    return c;
+  };
+  const zoneAt = e => Object.values(spots).find(z => { const r = z.parentNode.getBoundingClientRect(); return e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom; });
+  for (const [k, name] of zones) {
+    spots[k] = el("div", "spot", ...at[k].filter(m => PARTS[m]).map(chip));
+    box.append(el("div", "zone2", el("small", "", name), spots[k]));
+  }
+  return box;
+}
+function barsTab() {
+  const b = cfg.bar, d = cfg.dock;
+  return [
+    barPreview(),
+    part("What's on the bar", el("p", "hint", "Drag these where you want them."), partsEditor()),
+    part("Bar",
+      pickOne("Screen edge", "", EDGES, b.edge, v => put("bar.edge", v)),
+      sw("Hide until needed", "Off keeps it on screen, above your apps", b.auto_hide, v => put("bar.auto_hide", v)),
+      slide("Height", "", "bar.height", b.height, [48, 110, 1], px),
+      slide("Space between boxes", "", "theme.gap", theme.gap, [0, 30, 1], px),
+      slide("Space at the ends", "", "theme.margin", theme.margin, [0, 60, 1], px),
+      slide("Appears after", "How long the mouse rests on the edge", "bar.show_ms", b.show_ms, [0, 1000, 10], secs2),
+      slide("Leaves after", "", "bar.hide_ms", b.hide_ms, [50, 3000, 50], secs2)),
+    part("Dock",
+      pickOne("Screen edge", "", EDGES, d.edge, v => put("dock.edge", v)),
+      sw("Hide until needed", "", d.auto_hide, v => put("dock.auto_hide", v)),
+      slide("Icon size", "", "dock.icon_size", d.icon_size, [24, 110, 2], px),
+      slide("Growth", "How much icons swell under the mouse", "dock.magnify", d.magnify, [1, 2, .05], pct),
+      slide("Leaves after", "", "dock.hide_ms", d.hide_ms, [50, 3000, 50], secs2)),
+    later("Icon spacing", "Floating motion", "Your own app icons", "A setup for each monitor"), resetTab("bars"),
+  ];
+}
+
+function deskTab() {
+  const d = cfg.desktop;
+  return [
+    part("Tiles",
+      sw("Show tiles", "", d.show, v => put("tiles", v)),
+      slide("Size", "", "icon_size", d.icon_size, [48, 200, 4], px),
+      sw("Names", "", d.labels, v => put("labels", v)),
+      sw("Open with one click", "Instead of two", d.one_click, v => put("one_click", v)),
+      line("Tidy up", "Line everything up again", button("chip", "Tidy up", () => { invoke("tidy"); sound("done"); }, "Tidy up"))),
+    part("On the desktop", sw("Big clock and date", "In the middle of every screen", cfg.home_clock, v => put("home_clock", v))),
+    later("Tile shapes", "Free placement", "Widgets"), resetTab("desk"),
+  ];
+}
+
+const GLOWS = [["Frosty", ["#4c74c4", "#684a9e", "#3a92a0", "#a85c76"]], ["Aurora", ["#2fae8f", "#3c6fd0", "#7ad08a", "#6b4fc0"]], ["Sunset", ["#d0694a", "#a5427c", "#e0a050", "#5b3f96"]],
+  ["Ocean", ["#1f6fb5", "#1c8f9c", "#2a4f9e", "#53b4c9"]], ["Rose", ["#c04f86", "#7f4fb5", "#d98aa8", "#a04060"]], ["Mono", ["#6a7488", "#4c5466", "#7f889a", "#5a6274"]]];
+function wallTab() {
+  const b = theme.background, glows = el("div", "tags"), dots = el("div", "swatches");
+  const send = (list, keep) => put("theme.background.glows", list, keep);
+  const drawDots = list => dots.replaceChildren(...list.map((c, i) => swatch("Glow " + (i + 1), c, (v, keep) => { list[i] = v; return send(list, !!keep); })));
+  drawDots(b.blobs.slice(0, 4).map(x => hexOf(x.color)));
+  for (const [name, list] of GLOWS) {
+    const g = el("i", "glow");
+    g.style.background = `conic-gradient(${[...list, list[0]].join(", ")})`;
+    glows.append(button("chip", name + " colors", () => { send([...list], true); drawDots([...list]); }, g, name));
+  }
+  const now = !b.animate ? 0 : b.speed ?? 1;
+  return [
+    part("Live wallpaper",
+      pickOne("Show the desktop wallpaper", "Auto shows it while Wallpaper Engine is running", [["auto", "Auto"], ["always", "Always"], ["never", "Never"]], cfg.wallpaper, v => put("wallpaper", v)),
+      sw("Let it have the mouse", "Clicks and mouse effects on empty desktop", cfg.wallpaper_clicks, v => put("wallpaper_clicks", v))),
+    part("Frosty's own background", el("p", "hint", "Seen whenever the desktop wallpaper isn't."), glows,
+      line("Glows", "Pick each one yourself", dots),
+      colorLine("Backdrop", "", "theme.background.color", hexOf(b.color)),
+      pickOne("Movement", "", [[0, "Still"], [.5, "Slow"], [1, "Calm"], [3, "Lively"]], now, async v => { await put("theme.background.animate", v > 0); if (v) put("theme.background.speed", v); })),
+    later("Dim or blur", "Your own picture for each monitor"), resetTab("wall"),
+  ];
+}
+
+const ENGINES = [["https://www.google.com/search?q=", "Google"], ["https://duckduckgo.com/?q=", "DuckDuckGo"], ["https://www.bing.com/search?q=", "Bing"], ["https://search.brave.com/search?q=", "Brave"]];
+function findTab() {
+  const list = el("div", "folders"), own = label(el("input", "typed"), "Another search engine");
+  const save = l => put("search_folders", l).then(() => draw(l));
+  const draw = l => list.replaceChildren(...l.map(p => el("div", "set", words(p.split("\\").filter(Boolean).pop() || p, p), button("round", "Stop searching " + p, () => save(l.filter(x => x !== p)), svg("x")))),
+    button("row", "Add a folder", async () => { const p = await invoke("choose_folder"); if (p && !l.includes(p)) save([...l, p]); }, svg("plus"), el("span", "", "Add a folder")));
+  draw(cfg.search_folders);
+  const known = ENGINES.some(([u]) => u === cfg.search_url);
+  own.type = "text"; own.placeholder = "Or paste a search address that ends where your words go"; own.spellcheck = false; own.maxLength = 299;
+  own.value = known ? "" : cfg.search_url;
+  const pick = choice(ENGINES, cfg.search_url, v => { own.value = ""; put("search_url", v); });
+  own.onchange = () => {
+    const v = own.value.trim();
+    if (!v) return;
+    if (!v.startsWith("https://")) { sound("no"); own.classList.add("nope"); return setTimeout(() => own.classList.remove("nope"), 450); }
+    [...pick.children].forEach(x => x.setAttribute("aria-pressed", false));
+    put("search_url", v);
+  };
+  return [part("Search the web with", pick, own), part("Also look in these folders", el("p", "hint", "On top of your own folders and other drives."), list), later("Most-used apps first", "Your own pins")];
+}
+
+function generalTab() {
+  return [
+    part("Clock",
+      pickOne("Style", "", [[false, "12 hour"], [true, "24 hour"]], cfg.clock_24h, v => put("clock_24h", v)),
+      sw("Seconds", "", cfg.clock_seconds, v => put("clock_seconds", v)),
+      sw("Date on the bar", "", cfg.clock_date, v => put("clock_date", v))),
+    part("Windows",
+      sw("Windows key opens Frosty", "Off gives it back to Windows", cfg.win_key, v => put("win_key", v)),
+      sw("App icons in the quick panel", "Changes the next time Frosty starts", cfg.tray_icons, v => put("tray_icons", v))),
+    part("Help", button("row set", "Show the intro again", () => showIntro(), words("Show the intro again", "The few gestures Frosty uses"), svg("chev"))),
+    later("Start with Windows", "Your own shortcuts", "Hot corners"),
+  ];
+}
+const updateTab = async () => [
+  part("", ...updates(await invoke("update_state"))),
+  part("Automatic", sw("Look for updates", "Every few hours, never during a game. Nothing installs until you say so", cfg.auto_update, v => put("auto_update", v))),
+];
+const moreTab = () => [part("Settings files",
+  button("row set", "Layout file", () => { leave(); act("edit_layout"); }, words("Layout file", "What goes where"), svg("chev")),
+  button("row set", "Theme file", () => { leave(); act("edit_theme"); }, words("Theme file", "Every color and size"), svg("chev"))),
+  later("Back up and restore", "Profiles", "Send a log")];
+
+/** Each tab: [id, icon, name, line under the title, what goes in it]. */
 const TABS = [
-  ["general", "gear", "General", "How Frosty starts and behaves", () => [
-    button("row", "Show the intro again", () => showIntro(), svg("play"), el("span", "", "Show the intro again"), el("small", "", "The few gestures Frosty uses")),
-    ...soon("Start with Windows", "Clock format", "Windows key", "Search folders")(),
-  ]],
-  ["look", "brush", "Look", "Colors, glass and motion", soon("Themes", "Accent color", "Glass and corners", "Animation speed", "Fonts")],
-  ["bars", "bar", "Bar and dock", "What's on them and how they hide", soon("Icon size and growth", "What's on the bar", "Screen edges", "Auto-hide")],
-  ["desk", "apps", "Desktop", "Your tiles and folders", soon("Tile size", "Names", "One-click opening", "Tidy up")],
-  ["wall", "image", "Wallpaper", "What's behind everything", soon("Live wallpapers", "Clicks and mouse effects", "Frosty's own backgrounds")],
-  ["sound", "vol", "Sounds", "Soft, calm and all yours", soundTab],
-  ["update", "update", "Updates", "Keeping Frosty fresh", soon("Look for updates", "What's new", "Beta versions")],
-  ["more", "pen", "Advanced", "The files behind it all", () => [
-    button("row", "Layout file", () => { leave(); act("edit_layout"); }, svg("grid"), el("span", "", "Layout file"), el("small", "", "What goes where")),
-    button("row", "Theme file", () => { leave(); act("edit_theme"); }, svg("brush"), el("span", "", "Theme file"), el("small", "", "Every color and size")),
-    ...soon("Logs", "Reset settings", "Share a theme")(),
-  ]],
+  ["look", "brush", "Look", "Colors, glass and motion", lookTab],
+  ["bars", "bar", "Bar and dock", "What's on them and how they hide", barsTab],
+  ["desk", "apps", "Desktop", "Your tiles and folders", deskTab],
+  ["wall", "image", "Wallpaper", "What's behind everything", wallTab],
+  ["sound", "vol", "Sounds", "Soft, calm and all yours", () => [...soundTab(), resetTab("sound")]],
+  ["find", "search", "Search", "Where Frosty looks", findTab],
+  ["general", "gear", "General", "The clock, the Windows key and help", generalTab],
+  ["update", "update", "Updates", "Keeping Frosty fresh", updateTab],
+  ["more", "pen", "Advanced", "The files behind it all", moreTab],
 ];
 let prefs = null;
 function settingsPage() {
-  prefs = { tab: "general", tabs: el("aside", "stabs"), title: el("h2"), sub: el("p", "sub2"), body: el("div", "scroll") };
+  prefs = { tab: "look", live: null, asked: 0, tabs: el("aside", "stabs"), title: el("h2"), sub: el("p", "sub2"), body: el("div", "scroll") };
   prefs.tabs.setAttribute("role", "tablist");
   for (const [id, icon, name] of TABS) {
     const b = button("place", name, () => settingsTab(id), svg(icon), el("span", "", name));
@@ -31,15 +300,17 @@ function settingsPage() {
   }
   return el("section", "page settings", el("div", "sheet glass", prefs.tabs, el("div", "sbody", el("header", "", prefs.title, prefs.sub), prefs.body)));
 }
-function settingsTab(id = prefs.tab) {
-  const [, , name, sub, make] = TABS.find(t => t[0] === id);
+async function settingsTab(id = prefs.tab) {
+  const [, , name, sub, make] = TABS.find(t => t[0] === id), n = ++prefs.asked, same = prefs.tab === id && prefs.body.childElementCount, top = prefs.body.scrollTop;
   prefs.tab = id;
+  prefs.live = updateView = null;
   for (const b of prefs.tabs.children) b.setAttribute("aria-selected", b.dataset.tab === id);
+  const kids = (await make()).filter(Boolean);
+  if (n !== prefs.asked) return;
   prefs.title.textContent = name; prefs.sub.textContent = sub;
-  const kids = make().filter(Boolean);
-  kids.forEach((k, i) => k.style.setProperty("--i", i));
+  kids.forEach((k, i) => k.style.setProperty("--i", Math.min(i, 8)));
   prefs.body.replaceChildren(...kids);
-  prefs.body.scrollTop = 0;
+  prefs.body.scrollTop = same ? top : 0;
 }
 function soundTab() {
   const s = soundSet(), set = (name, v, keep = true) => { cfg.sound = { ...soundSet(), [name]: v }; return invoke("set_option", { name: "sound." + name, value: v, keep }); };

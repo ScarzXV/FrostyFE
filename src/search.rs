@@ -308,6 +308,10 @@ fn roots(extra: &[String]) -> Vec<(PathBuf, usize)> {
 }
 
 /// Rebuilds in the background if the lists are old.
+/// The list of files is out of date: the next refresh looks again.
+pub fn forget() {
+    *LAST.lock().unwrap() = None;
+}
 pub fn refresh(cfg: &config::Config) {
     if BUSY.swap(true, AcqRel) {
         return;

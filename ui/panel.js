@@ -357,6 +357,7 @@ let focusNext = null;
 /** The menu grew (an error line): ask for more room. */
 async function refit() {
   const s = $("#sheet");
+  if (!s) return; // on the Settings page, which has all the room it needs
   glassTo(await invoke("measure_panel", { turn, w: s.offsetWidth, h: s.offsetHeight }), true);
 }
 // Frosted backing. The app sends the colors just outside the panel, several times a second;

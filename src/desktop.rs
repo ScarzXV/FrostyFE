@@ -804,6 +804,18 @@ pub fn choose_picture(app: &AppHandle) -> Result<Option<Value>, String> {
     let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b));
     Ok(Some(serde_json::json!({ "name": name, "url": url })))
 }
+pub fn choose_folder(app: &AppHandle) -> Option<String> {
+    let owner = owner(app);
+    sta(move || unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+        d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)?;
+        d.SetTitle(w!("Choose a folder to search"))?;
+        apps::allow_foreground();
+        d.Show(owner.map(|h| HWND(h as *mut _)))?;
+        Ok(apps::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?))
+    })
+    .ok()
+}
 /// None when cancelled.
 fn ask_picture(owner: Option<isize>) -> Option<String> {
     sta(move || unsafe {

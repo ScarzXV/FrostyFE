@@ -249,7 +249,7 @@ function checkUp(page) {
 }
 
 VIEWS.stage = {
-  draw() { if (!S) buildStage(); },
+  draw() { if (!S) buildStage(); prefs.live?.(); },
   apps() { if (stage.open && stage.page === "start") drawStart(); },
   vitals() {
     netHist.push(vitals.down); if (netHist.length > 40) netHist.shift();
@@ -279,6 +279,7 @@ if (kind === "stage") {
     setTimeout(once, 60);
     if (page !== "welcome") checkUp(page);
   });
+  me.listen("update", e => updateView?.(e.payload));
   me.listen("page", e => { go(e.payload, true); sound("slide"); });
   me.listen("close", () => { sound("close"); stage.open = false; document.documentElement.classList.remove("in"); });
   me.listen("tasks", e => { stage.tasks = e.payload.tasks; stage.history = e.payload.history; drawTasks(); drawCards(); });
@@ -294,6 +295,7 @@ if (kind === "stage") {
     if (e.key === "Escape") { S.q.value && stage.page === "search" ? (S.q.value = "", runSearch("")) : leave(); return; }
     if (e.key === "Tab" && e.ctrlKey) { e.preventDefault(); return go(PAGES[(at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length]); }
     if (stage.page === "files") return filesKey(e);
+    if (stage.page === "settings") return;
     if (stage.page === "search") {
       const row = S.q.value ? S.q.selectionStart === S.q.value.length : true;
       if (e.key === "ArrowDown") { e.preventDefault(); move(0, 1); }

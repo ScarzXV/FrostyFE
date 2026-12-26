@@ -1,7 +1,9 @@
-Settings, sounds and a warmer welcome.
+Make it yours: a real Settings page, soft sounds and a warmer welcome.
 
 **New**
-- A Settings page, next to Tasks and in the snowflake menu. Sounds are ready to use, and the other tabs show what's coming
+- A full Settings page, next to Tasks and in the snowflake menu: colors, fonts, glass, corners, motion, bar and dock, desktop, wallpaper, search, clock and more, all changing as you move them
+- Drag the pieces of the top bar where you want them, or take them off
+- Reset any tab if you change your mind
 - Soft, calm sounds for hovering, clicking, opening, dragging and more, even while a game runs. Change or turn them off in Settings > Sounds
 - A short intro the first time you start Frosty. See it again from Settings > General
 - Add your own picture while you're creating a folder, not only afterwards

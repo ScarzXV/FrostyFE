@@ -247,6 +247,10 @@ pub fn save(c: &Config) {
     let _ = fs::write(config_path(), serde_json::to_string_pretty(c).unwrap());
 }
 
+pub fn save_theme(name: &str, t: &Value) {
+    let _ = fs::write(theme_path(name), serde_json::to_string_pretty(t).unwrap());
+}
+
 fn upgrade_1(c: &mut Config) {
     let d = Config::default();
     if c.bar.center == ["title"] {
