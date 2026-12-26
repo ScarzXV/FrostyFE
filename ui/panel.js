@@ -146,6 +146,7 @@ const PANELS = {
     const del = button("row", verb, () => {
       if (sure && !del.classList.contains("sure")) { del.classList.add("sure"); $("span", del).textContent = sure; return; }
       shut();
+      sound("gone");
       invoke("delete_item", { path });
     }, svg(it.ours ? "x" : "trash"), el("span", "", verb), it.ours && !box && el("small", "", it.type === "app" ? "Stays installed" : "Your file stays"));
     if (renaming) focusNext = edit;
@@ -216,15 +217,31 @@ const PANELS = {
     name.type = "text"; name.placeholder = "Folder name"; name.maxLength = 80; name.spellcheck = false;
     const make = async () => {
       if (!name.value.trim()) { say.textContent = "Give it a name first."; say.hidden = false; name.focus(); return refit(); }
-      try { await invoke("tile_create", { parent: p.id, name: name.value, size: it.size, color: it.color }); shut(); }
+      try { await invoke("tile_create", { parent: p.id, name: name.value, size: it.size, color: it.color, icon: it.pic }); sound("make"); shut(); }
       catch (e) { say.textContent = e; say.hidden = false; refit(); }
     };
     name.onkeydown = e => { if (e.key === "Enter") make(); };
     name.oninput = () => { if (!say.hidden) { say.hidden = true; refit(); } };
     focusNext = () => name.focus();
+    // Your own picture instead of the folder, chosen before it's made.
+    const off = button("round", "Remove the picture", () => { it.pic = null; it.custom = false; it.icon = ""; dressTile(face, it); pic(); }, svg("x"));
+    const text = el("span"), add = button("chip", "Add a picture", async () => {
+      let got;
+      try { got = await invoke("choose_picture"); }
+      catch (e) { say.textContent = e; say.hidden = false; return refit(); }
+      if (!got) return;
+      say.hidden = true;
+      it.pic = got.name; it.custom = true; it.icon = "new:" + got.name;
+      iconCache.set(it.icon, Promise.resolve(got.url));
+      dressTile(face, it);
+      pic();
+      refit();
+    }, svg("image"), text);
+    const pic = () => { text.textContent = it.pic ? "Change picture" : "Add a picture"; add.setAttribute("aria-label", text.textContent); off.hidden = !it.pic; };
+    pic();
     return [
       el("div", "preview", face),
-      name, say,
+      name, say, el("div", "picrow", add, off),
       el("h3", "", "Size"),
       choice(SIZES, "m", v => { it.size = v; dressTile(face, it); }),
       el("h3", "", "Color"),
@@ -282,8 +299,7 @@ const PANELS = {
     row("folder", "Files", () => invoke("open_files", { path: "" })),
     row("gear", "Windows settings", () => act("settings")),
     el("h3", "", "Make it yours"),
-    row("brush", "Theme", () => act("edit_theme")),
-    row("grid", "Layout", () => act("edit_layout")),
+    row("gear", "Settings", () => invoke("open_stage", { page: "settings" })),
     ...updates(await invoke("update_state")),
     el("div", "foot",
       button("chip", "Windows taskbar", () => { shut(); act("taskbar"); }, svg("bar"), el("span", "", p.taskbar ? "Hide taskbar" : "Show taskbar")),
@@ -319,7 +335,7 @@ const PANELS = {
       vol, card, trayGrid,
       el("div", "foot",
         button("chip", "Notifications", () => { shut(); act("notifications"); }, svg("bell"), el("span", "", "Notifications")),
-        button("chip", "Settings", () => { shut(); act("settings"); }, svg("gear"), el("span", "", "Settings"))),
+        button("chip", "Settings", () => { shut(); act("settings"); }, svg("gear"), el("span", "", "Windows settings"))),
     ];
   },
   app(p) {
@@ -409,12 +425,13 @@ async function openPanel(p) {
   const reveal = () => { if (!done) { done = true; document.documentElement.classList.add("in"); focusNext?.(); focusNext = null; } };
   requestAnimationFrame(reveal);
   setTimeout(reveal, 60);
+  sound("open");
 }
 VIEWS.panel = { draw() {}, vitals() { panelVitals?.(); } };
 if (kind === "panel") {
   me.listen("ring", e => glassTo(e.payload));
   me.listen("panel", e => openPanel(e.payload));
-  me.listen("leave", () => { document.documentElement.classList.remove("in"); document.documentElement.classList.add("leave"); });
+  me.listen("leave", () => { sound("close"); document.documentElement.classList.remove("in"); document.documentElement.classList.add("leave"); });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("tray", async () => { if (trayGrid && document.documentElement.classList.contains("in")) { const l = await invoke("tray_icons"); if (trayGrid) trayIcons(l); } });
   addEventListener("keydown", e => { if (e.key === "Escape") shut(); });

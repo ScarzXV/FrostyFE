@@ -68,6 +68,7 @@ function tellBoxes() {
   if (b.join() !== boxesWere) { boxesWere = b.join(); invoke("bar_boxes", { boxes: b }); }
 }
 function barShow(on) {
+  if (on && !barOut) sound("peek");
   barOut = on;
   if (on && cfg) { drawParts(); tick(); }
   document.documentElement.classList.toggle("out", on);

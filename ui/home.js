@@ -93,6 +93,7 @@ function hold(t) {
     if (!g.moving) {
       if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 7) return;
       g.moving = true;
+      sound("lift");
       t.classList.add("drag");
     }
     g.vx += (e.clientX - g.lx - g.vx) * .35;
@@ -118,6 +119,7 @@ function hold(t) {
     }
     last = 0;
     if (cancelled) { ghost(null); return drawDesk(); }
+    sound("drop");
     if (desk.ghost?.into) t.classList.add("sink");
     await invoke("desk_drag", { path: t.item.path, dx: g.dx, dy: g.dy, done: true }).catch(() => {});
     drawDesk(); // settles even if nothing changed

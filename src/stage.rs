@@ -364,6 +364,16 @@ pub fn show_panel(app: &AppHandle, turn: u32) {
     }
 }
 
+/// Set while the panel has a Windows file window open, which takes the focus from it.
+pub static HOLD: AtomicBool = AtomicBool::new(false);
+pub fn unhold(app: &AppHandle) {
+    let open = app.state::<Shared>().lock().unwrap().panel.open;
+    if let Some(h) = layout::find(app, "panel").filter(|_| open) {
+        take_front(h, "panel");
+    }
+    HOLD.store(false, Relaxed);
+}
+
 pub fn hide_panel(app: &AppHandle) {
     let turn = {
         let st = app.state::<Shared>();
@@ -428,6 +438,9 @@ pub fn build(app: &AppHandle) {
         w.on_window_event(move |e| {
             if let WindowEvent::Focused(false) = e {
                 if label == "panel" {
+                    if HOLD.load(Relaxed) {
+                        return;
+                    }
                     return hide_panel(&a);
                 }
                 // Clicking the bar or dock takes focus for a moment; only leave for real.

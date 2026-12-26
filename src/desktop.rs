@@ -457,9 +457,11 @@ fn add_all(app: &AppHandle, parent: &str, new: Vec<(Kind, String, String, Look)>
     crate::log!("desktop", "added {n} of {} to {}", new.len(), if parent == OURS { "the desktop" } else { "a folder" });
     n
 }
-pub fn create(app: &AppHandle, parent: &str, name: &str, size: Size, tint: Option<String>) -> Result<(), String> {
+pub fn create(app: &AppHandle, parent: &str, name: &str, size: Size, tint: Option<String>, icon: Option<String>) -> Result<(), String> {
     let name = tile_name(name).ok_or("It needs a name.")?;
-    let look = Look { color: tint, size, icon: None };
+    // Only the name of a picture Frosty saved a moment ago.
+    let icon = icon.filter(|i| !i.contains(['/', '\\', ':']) && icons().join(i).is_file());
+    let look = Look { color: tint, size, icon };
     if add_all(app, parent, vec![(Kind::Folder, name, String::new(), look)]) == 1 { Ok(()) } else { Err("That folder isn't there any more.".into()) }
 }
 pub fn add_apps(app: &AppHandle, parent: &str, ids: &[String]) -> usize {
@@ -783,19 +785,36 @@ fn owner(app: &AppHandle) -> Option<isize> {
 /// Lets you choose a picture, and keeps a copy so the original can go.
 pub fn pick_icon(app: &AppHandle, path: &str) -> Result<(), String> {
     allowed(path)?;
-    let owner = owner(app);
-    let chosen = sta(move || unsafe {
+    let Some(from) = ask_picture(owner(app)) else { return Ok(()) };
+    let name = keep_picture(Path::new(&from))?;
+    crate::log!("desktop", "new picture on an item");
+    set_look(app, path, |l| l.icon = Some(name))
+}
+/// The same, for the Create folder menu, which stays open meanwhile.
+pub fn choose_picture(app: &AppHandle) -> Result<Option<Value>, String> {
+    let panel = crate::layout::find(app, "panel").map(|h| h.0 as isize);
+    crate::stage::HOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+    let from = ask_picture(panel);
+    crate::stage::unhold(app);
+    let Some(from) = from else { return Ok(None) };
+    let name = keep_picture(Path::new(&from))?;
+    let b = fs::read(icons().join(&name)).map_err(|_| "The picture couldn't be saved.")?;
+    let (_, mime) = picture_type(&b).ok_or("That file isn't a picture Frosty can use.")?;
+    use base64::Engine;
+    let url = format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b));
+    Ok(Some(serde_json::json!({ "name": name, "url": url })))
+}
+/// None when cancelled.
+fn ask_picture(owner: Option<isize>) -> Option<String> {
+    sta(move || unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
         d.SetTitle(w!("Choose a picture"))?;
         d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.gif;*.ico") }])?;
         apps::allow_foreground();
         d.Show(owner.map(|h| HWND(h as *mut _)))?;
         Ok(apps::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?))
-    });
-    let Ok(from) = chosen else { return Ok(()) }; // cancelled
-    let name = keep_picture(Path::new(&from))?;
-    crate::log!("desktop", "new picture on an item");
-    set_look(app, path, |l| l.icon = Some(name))
+    })
+    .ok()
 }
 fn keep_picture(from: &Path) -> Result<String, String> {
     let size = fs::metadata(from).map_err(|_| "That picture couldn't be opened.")?.len();

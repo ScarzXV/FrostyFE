@@ -99,6 +99,7 @@ VIEWS.dock = {
 if (kind === "dock") {
   me.listen("dock", e => {
     if (e.payload && !dock.shown) dock.since = performance.now();
+    if (e.payload && !dock.shown) sound("peek");
     dock.shown = e.payload;
     if (!e.payload) dock.mouse = null;
     if (cfg) wake();

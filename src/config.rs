@@ -9,7 +9,7 @@ use std::{fs, path::PathBuf, time::SystemTime};
 pub const DEFAULT_THEME: &str = include_str!("../themes/frosty-dark.json");
 /// The look that shipped with 0.1, so an untouched copy can be upgraded.
 const THEME_V1: &str = include_str!("theme-v1.json");
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -89,6 +89,44 @@ impl Default for Desktop {
     }
 }
 
+/// Interface sounds. The kinds match the groups in ui/sound.js.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Sound {
+    pub on: bool,
+    /// 0 to 100.
+    pub volume: f64,
+    /// "soft", "glass" or "wood".
+    pub style: String,
+    pub in_games: bool,
+    pub hover: bool,
+    pub clicks: bool,
+    pub moves: bool,
+    pub tiles: bool,
+}
+impl Default for Sound {
+    fn default() -> Self {
+        Sound { on: true, volume: 45.0, style: "soft".into(), in_games: true, hover: true, clicks: true, moves: true, tiles: true }
+    }
+}
+impl Sound {
+    /// Changes one setting. False if there's no such setting, or the value makes no sense.
+    pub fn set(&mut self, name: &str, v: &Value) -> bool {
+        let flag = match name {
+            "volume" => return v.as_f64().map(|n| self.volume = n.clamp(0.0, 100.0)).is_some(),
+            "style" => return v.as_str().filter(|s| ["soft", "glass", "wood"].contains(s)).map(|s| self.style = s.into()).is_some(),
+            "on" => &mut self.on,
+            "in_games" => &mut self.in_games,
+            "hover" => &mut self.hover,
+            "clicks" => &mut self.clicks,
+            "moves" => &mut self.moves,
+            "tiles" => &mut self.tiles,
+            _ => return false,
+        };
+        v.as_bool().map(|b| *flag = b).is_some()
+    }
+}
+
 /// Programs you ticked or unticked in Clean up, by file name such as "opera.exe".
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default)]
@@ -101,6 +139,8 @@ pub struct Cleanup {
 #[serde(default)]
 pub struct Config {
     pub version: u32,
+    /// The intro has been shown.
+    pub welcomed: bool,
     pub theme: String,
     /// Your own highlight color, over the theme's. "#rrggbb"
     pub accent: Option<String>,
@@ -127,12 +167,14 @@ pub struct Config {
     pub bar: Bar,
     pub dock: Dock,
     pub desktop: Desktop,
+    pub sound: Sound,
     pub cleanup: Cleanup,
 }
 impl Default for Config {
     fn default() -> Self {
         Config {
             version: 0, // files from 0.1 have no version
+            welcomed: false,
             theme: "frosty-dark".into(),
             accent: None,
             wallpaper: "auto".into(),
@@ -150,6 +192,7 @@ impl Default for Config {
             bar: Bar::default(),
             dock: Dock::default(),
             desktop: Desktop::default(),
+            sound: Sound::default(),
             cleanup: Cleanup::default(),
         }
     }
@@ -191,7 +234,10 @@ fn upgrade() {
     if c.version < 2 {
         upgrade_1(&mut c);
     }
-    c.home_clock = false; // the big clock and date made way for your desktop in 0.3
+    if c.version < 3 {
+        c.home_clock = false; // the big clock and date made way for your desktop in 0.3
+    }
+    c.welcomed = true; // already knows their way around
     c.version = VERSION;
     save(&c);
 }
@@ -271,9 +317,10 @@ mod tests {
         fs::write(theme_path("frosty-dark"), THEME_V1).unwrap();
         ensure_files();
         let (c, t) = load().unwrap();
-        assert_eq!((c.version, c.bar.center, c.dock.icon_size), (3, vec!["vitals".to_string()], 50.0));
+        assert_eq!((c.version, c.bar.center, c.dock.icon_size), (VERSION, vec!["vitals".to_string()], 50.0));
         assert!(!c.home_clock && c.desktop.show);
         assert!(c.clock_24h && c.dock.edge == Edge::Top); // your own choices stay
+        assert!(c.welcomed); // no intro for someone who already uses Frosty
         assert_eq!(t["panel"]["radius"], 28);
         // A theme someone edited is left as it is, with new parts filled in.
         fs::write(theme_path("frosty-dark"), r##"{"accent":"#ff0000"}"##).unwrap();
@@ -281,5 +328,16 @@ mod tests {
         let (_, t) = load().unwrap();
         assert_eq!((&t["accent"], &t["stage_dim"]), (&"#ff0000".into(), &0.42.into()));
         assert!(theme_path("../../x").ends_with("themes/x.json"));
+    }
+    #[test]
+    fn sounds() {
+        let mut s = Sound::default();
+        assert!(s.set("volume", &serde_json::json!(250)) && s.volume == 100.0);
+        assert!(s.set("style", &serde_json::json!("wood")) && !s.set("style", &serde_json::json!("loud")) && s.style == "wood");
+        assert!(s.set("hover", &serde_json::json!(false)) && !s.hover && s.clicks);
+        assert!(!s.set("hover", &serde_json::json!("x")) && !s.set("nothing", &serde_json::json!(true)));
+        // Settings from before sounds existed still load, with sounds on and calm.
+        let c: Config = serde_json::from_str(r#"{ "version": 3 }"#).unwrap();
+        assert!(c.sound == Sound::default() && c.sound.in_games);
     }
 }

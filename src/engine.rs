@@ -395,6 +395,15 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
         crate::tray::spawn(Some(app.clone()));
     }
     crate::search::refresh(&shared.lock().unwrap().config.clone());
+    // The very first start: show the few gestures there are to know.
+    if !shared.lock().unwrap().config.welcomed {
+        let a = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(1800));
+            let main = monitors::all().iter().position(|m| m.rect.left == 0 && m.rect.top == 0);
+            stage::open(&a, "welcome", main);
+        });
+    }
     // Explorer hands the taskbar's space back a moment later, so settle once more.
     let mut settle = Some(Instant::now() + Duration::from_millis(1500));
     let mut last_tick = Instant::now() - Duration::from_secs(5);

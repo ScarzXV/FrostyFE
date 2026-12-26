@@ -361,8 +361,13 @@ fn size(s: &str) -> desktop::Size {
     }
 }
 #[tauri::command]
-async fn tile_create(app: AppHandle, parent: String, name: String, size: String, color: Option<String>) -> Result<(), String> {
-    desktop::create(&app, &parent, &name, self::size(&size), color.as_deref().and_then(desktop::color))
+async fn tile_create(app: AppHandle, parent: String, name: String, size: String, color: Option<String>, icon: Option<String>) -> Result<(), String> {
+    desktop::create(&app, &parent, &name, self::size(&size), color.as_deref().and_then(desktop::color), icon)
+}
+/// A picture for a folder that's still being made.
+#[tauri::command]
+async fn choose_picture(app: AppHandle) -> Result<Option<Value>, String> {
+    desktop::choose_picture(&app)
 }
 #[tauri::command]
 async fn tile_apps(app: AppHandle, parent: String, ids: Vec<String>) -> usize {
@@ -408,6 +413,12 @@ async fn set_option(app: AppHandle, name: String, value: Value, keep: bool) -> R
             "labels" => d.labels = value.as_bool().unwrap_or(true),
             "one_click" => d.one_click = value.as_bool().unwrap_or(false),
             "accent" => s.config.accent = value.as_str().and_then(desktop::color),
+            "welcomed" => s.config.welcomed = value.as_bool().unwrap_or(true),
+            n if n.starts_with("sound.") => {
+                if !s.config.sound.set(&n[6..], &value) {
+                    return Ok(());
+                }
+            }
             _ => return Ok(()),
         }
         if keep {
@@ -523,7 +534,7 @@ fn main() {
             reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
-            pick_icon, set_look, set_option, tidy, tile_create, tile_apps, tile_files, tile_move, tile_order, update_state, update_now
+            pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, update_state, update_now
         ])
         .setup(move |app| {
             let (tx, rx) = std::sync::mpsc::channel();

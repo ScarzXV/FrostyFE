@@ -1,12 +1,12 @@
 "use strict";
-// Start, Files, Search and Tasks side by side. Changing page slides the whole scene.
-const PAGES = ["start", "files", "search", "tasks"];
+// Start, Files, Search, Tasks and Settings side by side. Changing page slides the whole scene.
+const PAGES = ["start", "files", "search", "tasks", "settings"];
 const stage = { page: "start", open: false, sel: 0, hits: [], tasks: [], history: [], sort: "cpu", only: true, q: "" };
 const leave = () => invoke("close_stage");
 let S = null; // the parts that get updated
 
 function buildStage() {
-  const nav = el("nav", "glass", el("i", "thumb"), ...[["apps", "Apps"], ["folder", "Files"], ["search", "Search"], ["pulse", "Tasks"]].map(([i, t], n) =>
+  const nav = el("nav", "glass", el("i", "pill"), ...[["apps", "Apps"], ["folder", "Files"], ["search", "Search"], ["pulse", "Tasks"], ["gear", "Settings"]].map(([i, t], n) =>
     button("", t, () => go(PAGES[n]), svg(i), el("span", "", t))));
   S = {
     nav, back: el("div", "dimmer"), track: el("div", "track"),
@@ -35,10 +35,11 @@ function buildStage() {
   S.only = only;
   const tasks = el("section", "page tasks", el("div", "sheet glass", S.cards,
     el("div", "tools", el("label", "filter", svg("search"), S.tq), el("span", "tright", only, button("chip go", "Clean up", openClean, svg("broom"), "Clean up"))), head, S.list, cleanSheet()));
-  S.track.append(start, filesPage(), search, tasks);
+  S.track.append(start, filesPage(), search, tasks, settingsPage());
+  S.intro = introSheet();
   S.track.childNodes.forEach((p, n) => {
     p.style.setProperty("--n", n); p.onmousedown = e => { if (e.target === p || e.target === S.out) leave(); }; });
-  view.replaceChildren(S.back, S.track, nav);
+  view.replaceChildren(S.back, S.track, nav, S.intro);
 
   S.q.oninput = () => runSearch(S.q.value);
   S.tq.oninput = drawTasks;
@@ -49,6 +50,8 @@ function go(page, from) {
   const i = PAGES.indexOf(page);
   if (i < 0) return;
   stage.page = page;
+  document.documentElement.classList.remove("intro-on");
+  if (!from) sound("slide");
   S.track.style.setProperty("--at", i);
   S.nav.style.setProperty("--at", i);
   [...S.nav.querySelectorAll("button")].forEach((b, n) => b.setAttribute("aria-current", n === i));
@@ -58,6 +61,7 @@ function go(page, from) {
   if (page === "start") drawStart();
   if (page === "tasks") drawTasks();
   if (page === "files") goFolder(files.path);
+  if (page === "settings") settingsTab();
   if (!from) note("slide to " + page);
   if (!from) invoke("stage_page", { page });
 }
@@ -261,7 +265,8 @@ if (kind === "stage") {
     runSearch("");
     drawCards();
     shutClean();
-    go(page, true);
+    root.classList.remove("intro-on");
+    if (page === "welcome") showIntro(); else { go(page, true); sound("open"); }
     drawPower();
     void root.offsetWidth;
     await invoke("stage_ready", { turn });
@@ -272,13 +277,19 @@ if (kind === "stage") {
     const once = () => { if (!done) { done = true; reveal(); } };
     requestAnimationFrame(once);
     setTimeout(once, 60);
-    checkUp(page);
+    if (page !== "welcome") checkUp(page);
   });
-  me.listen("page", e => go(e.payload, true));
-  me.listen("close", () => { stage.open = false; document.documentElement.classList.remove("in"); });
+  me.listen("page", e => { go(e.payload, true); sound("slide"); });
+  me.listen("close", () => { sound("close"); stage.open = false; document.documentElement.classList.remove("in"); });
   me.listen("tasks", e => { stage.tasks = e.payload.tasks; stage.history = e.payload.history; drawTasks(); drawCards(); });
   addEventListener("keydown", e => {
     const at = PAGES.indexOf(stage.page);
+    if (stage.page === "welcome") {
+      if (e.key === "Escape") leave();
+      if (e.key === "ArrowLeft") introStep(-1);
+      if (e.key === "ArrowRight" && introAt < STEPS.length - 1) introStep(1);
+      return;
+    }
     if (e.key === "Escape" && !C.box.hidden) return shutClean();
     if (e.key === "Escape") { S.q.value && stage.page === "search" ? (S.q.value = "", runSearch("")) : leave(); return; }
     if (e.key === "Tab" && e.ctrlKey) { e.preventDefault(); return go(PAGES[(at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length]); }

@@ -20,7 +20,11 @@ function upOne() {
   const c = files.data?.crumbs;
   if (c && c.length > 1) goFolder(c[c.length - 2].path);
 }
-const enter = t => (t.item.kind === "folder" ? goFolder(t.item.open || t.item.path) : openItem(t.item, t));
+const enter = t => {
+  if (t.item.kind !== "folder") return openItem(t.item, t);
+  sound("slide");
+  return goFolder(t.item.open || t.item.path);
+};
 async function goFolder(path) {
   const n = ++files.asked;
   let d;
@@ -102,6 +106,7 @@ function sorts(t) {
     if (!g.ghost) {
       if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < 7) return;
       t.moved = true;
+      sound("lift");
       g.ghost = t.cloneNode(true);
       g.ghost.classList.add("drag", "carried");
       g.ghost.style.width = g.w + "px";
@@ -131,6 +136,7 @@ function sorts(t) {
     removeEventListener("pointercancel", end);
     if (!h?.ghost) return;
     h.ghost.remove();
+    sound("drop");
     setTimeout(() => { t.moved = false; }, 50);
     t.classList.remove("hole");
     h.into?.classList.remove("take");

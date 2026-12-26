@@ -245,9 +245,10 @@ const isOurs = p => p.startsWith("frosty:");
 /** Opens a tile. One whose file has gone shakes its head instead. */
 async function openItem(it, t) {
   if (it.kind === "folder") return invoke("open_files", { path: it.open || it.path });
-  try { await invoke("open_item", { path: it.path }); }
+  try { await invoke("open_item", { path: it.path }); sound("launch"); }
   catch (e) {
     note("open: " + e);
+    sound("no");
     if (!t) return;
     t.classList.add("nope", "missing");
     setTimeout(() => t.classList.remove("nope"), 500);

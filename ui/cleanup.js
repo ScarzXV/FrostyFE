@@ -54,6 +54,7 @@ async function runClean() {
   if (n !== C.asked) return;
   const name = k => C.rows.get(k)?.name || k.split("\\").pop();
   const freed = before && vitals ? before - vitals.ram_used : 0;
+  if (r.closed) sound("done");
   const kids = [cleanHead(r.closed ? `Closed ${r.closed} ${r.closed === 1 ? "app" : "apps"}` : "Nothing closed yet",
     freed > 5e7 ? `${bytes(freed)} of memory freed.` : r.still.length || r.hidden.length ? "" : "All done.")];
   const list = el("div", "pick");
