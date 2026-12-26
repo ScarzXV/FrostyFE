@@ -1,6 +1,6 @@
 [package]
 name = "frostyfe"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2021"
 description = "FrostyFE - a customizable front end for Windows"
 

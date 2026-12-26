@@ -120,6 +120,7 @@ then on GitHub choose **Actions > Release > Run workflow**. It builds the instal
 - `src/update.rs` updates
 - `ui/sound.js` the interface sounds, played live from a few notes
 - `ui/settings.js` the Settings page and the intro
+- `ui/preview.js` the live test desktop on the Settings page
 - `src/options.rs` checks and applies every setting
 - `installer/` the installer, `.github/workflows/release.yml` what builds it
 - `src/config.rs` settings and themes

@@ -249,7 +249,7 @@ function checkUp(page) {
 }
 
 VIEWS.stage = {
-  draw() { if (!S) buildStage(); prefs.live?.(); },
+  draw() { if (!S) buildStage(); if (stage.open && stage.page === "settings") previewSync(); },
   apps() { if (stage.open && stage.page === "start") drawStart(); },
   vitals() {
     netHist.push(vitals.down); if (netHist.length > 40) netHist.shift();
@@ -281,7 +281,7 @@ if (kind === "stage") {
   });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("page", e => { go(e.payload, true); sound("slide"); });
-  me.listen("close", () => { sound("close"); stage.open = false; document.documentElement.classList.remove("in"); });
+  me.listen("close", () => { sound("close"); stage.open = false; previewRest(); document.documentElement.classList.remove("in"); });
   me.listen("tasks", e => { stage.tasks = e.payload.tasks; stage.history = e.payload.history; drawTasks(); drawCards(); });
   addEventListener("keydown", e => {
     const at = PAGES.indexOf(stage.page);

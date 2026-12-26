@@ -2,6 +2,7 @@ Make it yours: a real Settings page, soft sounds and a warmer welcome.
 
 **New**
 - A full Settings page, next to Tasks and in the snowflake menu: colors, fonts, glass, corners, motion, bar and dock, desktop, wallpaper, search, clock and more, all changing as you move them
+- A live test desktop beside the settings. Hover, click and drag in it to try your changes as you make them
 - Drag the pieces of the top bar where you want them, or take them off
 - Reset any tab if you change your mind
 - Soft, calm sounds for hovering, clicking, opening, dragging and more, even while a game runs. Change or turn them off in Settings > Sounds

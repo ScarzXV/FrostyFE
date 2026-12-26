@@ -93,26 +93,6 @@ function lookTab() {
   ];
 }
 
-/** A small picture of the bar and dock as they're set up now. */
-function barPreview() {
-  const box = el("div", "mini barmini");
-  prefs.live = () => {
-    const c = cfg, k = .3, zone = l => el("span", "", ...l.map(m => el("b", "m-" + m)));
-    const bar = el("i", "pbar " + c.bar.edge, zone(c.bar.left), zone(c.bar.center), zone(c.bar.right));
-    const dock = el("i", "pdock " + c.dock.edge, ...[0, .35, 1, .35, 0].map(n => {
-      const b = el("b"), s = c.dock.icon_size * k * (1 + (c.dock.magnify - 1) * n);
-      b.style.width = b.style.height = s + "px";
-      return b;
-    }));
-    bar.style.setProperty("--h", c.bar.height * k + "px");
-    bar.style.padding = `0 ${theme.margin * k + 4}px`;
-    box.style.setProperty("--pg", Math.max(1, theme.gap * k) + "px");
-    if (c.bar.edge === "top" && c.dock.edge === "top") dock.style.top = c.bar.height * k + 6 + "px";
-    box.replaceChildren(bar, dock);
-  };
-  prefs.live();
-  return box;
-}
 const PARTS = { menu: "Snowflake", search: "Search", title: "Window title", vitals: "Stats and music", clock: "Clock", tray: "Quick panel" };
 /** Drag the bar's pieces between left, middle, right and off. Arrow keys work too. */
 function partsEditor() {
@@ -175,7 +155,6 @@ function partsEditor() {
 function barsTab() {
   const b = cfg.bar, d = cfg.dock;
   return [
-    barPreview(),
     part("What's on the bar", el("p", "hint", "Drag these where you want them."), partsEditor()),
     part("Bar",
       pickOne("Screen edge", "", EDGES, b.edge, v => put("bar.edge", v)),
@@ -291,19 +270,19 @@ const TABS = [
 ];
 let prefs = null;
 function settingsPage() {
-  prefs = { tab: "look", live: null, asked: 0, tabs: el("aside", "stabs"), title: el("h2"), sub: el("p", "sub2"), body: el("div", "scroll") };
+  prefs = { tab: "look", asked: 0, tabs: el("aside", "stabs"), title: el("h2"), sub: el("p", "sub2"), body: el("div", "scroll") };
   prefs.tabs.setAttribute("role", "tablist");
   for (const [id, icon, name] of TABS) {
     const b = button("place", name, () => settingsTab(id), svg(icon), el("span", "", name));
     b.setAttribute("role", "tab"); b.dataset.tab = id;
     prefs.tabs.append(b);
   }
-  return el("section", "page settings", el("div", "sheet glass", prefs.tabs, el("div", "sbody", el("header", "", prefs.title, prefs.sub), prefs.body)));
+  return el("section", "page settings", el("div", "sheet glass", prefs.tabs, el("div", "sbody", el("header", "", prefs.title, prefs.sub), prefs.body), previewPane()));
 }
 async function settingsTab(id = prefs.tab) {
   const [, , name, sub, make] = TABS.find(t => t[0] === id), n = ++prefs.asked, same = prefs.tab === id && prefs.body.childElementCount, top = prefs.body.scrollTop;
   prefs.tab = id;
-  prefs.live = updateView = null;
+  updateView = null;
   for (const b of prefs.tabs.children) b.setAttribute("aria-selected", b.dataset.tab === id);
   const kids = (await make()).filter(Boolean);
   if (n !== prefs.asked) return;
@@ -311,6 +290,10 @@ async function settingsTab(id = prefs.tab) {
   kids.forEach((k, i) => k.style.setProperty("--i", Math.min(i, 8)));
   prefs.body.replaceChildren(...kids);
   prefs.body.scrollTop = same ? top : 0;
+  if (!same) pv.back = null;
+  // Nothing to see for these.
+  prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more"].includes(id));
+  previewSync(id);
 }
 function soundTab() {
   const s = soundSet(), set = (name, v, keep = true) => { cfg.sound = { ...soundSet(), [name]: v }; return invoke("set_option", { name: "sound." + name, value: v, keep }); };
