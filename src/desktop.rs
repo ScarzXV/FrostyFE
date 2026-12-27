@@ -75,7 +75,7 @@ pub enum Kind {
 }
 /// Each widget: its id, name, and how big it wants to be at small, medium and large, in
 /// unscaled pixels. It gets however many grid squares that takes.
-pub const WIDGETS: [(&str, &str, [Cell; 3]); 7] = [
+pub const WIDGETS: [(&str, &str, [Cell; 3]); 8] = [
     ("notes", "Notes", [(240.0, 190.0), (330.0, 290.0), (470.0, 430.0)]),
     ("todo", "To-do list", [(240.0, 230.0), (310.0, 330.0), (400.0, 470.0)]),
     ("calc", "Calculator", [(220.0, 290.0), (270.0, 360.0), (340.0, 450.0)]),
@@ -83,6 +83,7 @@ pub const WIDGETS: [(&str, &str, [Cell; 3]); 7] = [
     ("clock", "Clock", [(210.0, 110.0), (310.0, 160.0), (450.0, 230.0)]),
     ("stats", "PC stats", [(230.0, 130.0), (310.0, 170.0), (420.0, 230.0)]),
     ("music", "Now playing", [(250.0, 110.0), (340.0, 140.0), (450.0, 185.0)]),
+    ("games", "Keep playing", [(270.0, 170.0), (380.0, 220.0), (560.0, 300.0)]),
 ];
 /// The most a widget can remember. Plenty for notes, and keeps desktop.json quick to save.
 const WIDGET_ROOM: usize = 60_000;
@@ -925,6 +926,24 @@ pub fn choose_folder(app: &AppHandle) -> Option<String> {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
         d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)?;
         d.SetTitle(w!("Choose a folder to search"))?;
+        apps::allow_foreground();
+        d.Show(owner.map(|h| HWND(h as *mut _)))?;
+        Ok(apps::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?))
+    })
+    .ok()
+}
+/// Asks for a folder, a file, a program or a picture, from the Games page. None when cancelled.
+pub fn choose(app: &AppHandle, what: &str, title: &'static str) -> Option<String> {
+    let (owner, what) = (owner(app), what.to_string());
+    sta(move || unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+        d.SetTitle(&HSTRING::from(title))?;
+        match what.as_str() {
+            "folder" => d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)?,
+            "exe" => d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }])?,
+            "file" => d.SetOptions(d.GetOptions()? | FOS_NODEREFERENCELINKS)?, // a shortcut stays a shortcut
+            _ => d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.gif") }])?,
+        }
         apps::allow_foreground();
         d.Show(owner.map(|h| HWND(h as *mut _)))?;
         Ok(apps::take(d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?))

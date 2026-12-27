@@ -148,6 +148,23 @@ fn media(m: &Option<Manager_>) -> Option<Media> {
         playing: st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing,
     })
 }
+/// The cover of what's playing, as a data URL. Empty when there isn't one.
+pub fn cover() -> String {
+    use base64::Engine;
+    mta(|| {
+        let m = Manager_::RequestAsync().and_then(|o| o.get()).ok();
+        let p = session(&m)?.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
+        let s = p.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
+        let n = s.Size().ok().filter(|n| (1..4_000_000).contains(n))? as u32;
+        let r = windows::Storage::Streams::DataReader::CreateDataReader(&s).ok()?;
+        r.LoadAsync(n).ok()?.get().ok()?;
+        let mut b = vec![0u8; n as usize];
+        r.ReadBytes(&mut b).ok()?;
+        let mime = if b.starts_with(&[0x89, b'P']) { "png" } else { "jpeg" };
+        Some(format!("data:image/{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(b)))
+    })
+    .unwrap_or_default()
+}
 fn control(m: &Option<Manager_>, what: &str) {
     let Some(s) = session(m) else { return };
     let r = match what {

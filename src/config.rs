@@ -168,6 +168,38 @@ impl Sound {
     }
 }
 
+/// Frosty Launcher.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Games {
+    /// Back to the launcher when a game started from it ends.
+    pub come_back: bool,
+    /// Pictures in the slices lean gently as you move through them.
+    pub drift: bool,
+}
+impl Default for Games {
+    fn default() -> Self {
+        Games { come_back: true, drift: true }
+    }
+}
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Pad {
+    pub on: bool,
+    /// The PS or Xbox button opens the launcher from anywhere but a game.
+    pub home: bool,
+    pub touch: bool,
+    /// "shelf" follows what's on screen, "accent" is your highlight color, or "off".
+    pub light: String,
+    pub rumble: bool,
+    pub swap: bool,
+}
+impl Default for Pad {
+    fn default() -> Self {
+        Pad { on: true, home: true, touch: true, light: "shelf".into(), rumble: true, swap: false }
+    }
+}
+
 /// Programs you ticked or unticked in Clean up, by file name such as "opera.exe".
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default)]
@@ -209,6 +241,8 @@ pub struct Config {
     pub dock: Dock,
     pub desktop: Desktop,
     pub sound: Sound,
+    pub games: Games,
+    pub pad: Pad,
     pub cleanup: Cleanup,
 }
 impl Default for Config {
@@ -234,6 +268,8 @@ impl Default for Config {
             dock: Dock::default(),
             desktop: Desktop::default(),
             sound: Sound::default(),
+            games: Games::default(),
+            pad: Pad::default(),
             cleanup: Cleanup::default(),
         }
     }

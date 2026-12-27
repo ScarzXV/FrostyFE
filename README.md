@@ -15,7 +15,7 @@ For 64-bit Windows 10 and 11.
 - **Right-click a tile** to rename it, or change its picture, color or size. Pictures can fill the
   button, sit on it, or drop the button altogether ("Picture only").
 - **Widgets:** right-click the desktop > Add a widget. Notes, to-do list, calculator, timer, clock,
-  PC stats and now playing. Click one to type in it, right-click it for its size and color.
+  PC stats, now playing and keep playing. Click one to edit it, right-click it for its choices.
 - **Right-click empty desktop** also has icon size, theme color, names and one-click open.
 - **Files:** your Frosty folders, plus your real ones in the sidebar. Rename, delete and new folder
   on real files there change the real thing. Backspace goes up, F2 renames.
@@ -24,6 +24,10 @@ For 64-bit Windows 10 and 11.
 - **Dock:** push the mouse to the very bottom of the screen. It hides again when you leave.
 - Both can live on any side of the screen: Settings > Bar and dock.
 - **Apps:** tap the Windows key. Only what you add is on it. Start typing to glide over to Search.
+- **Games:** Frosty Launcher. Every store and console is a slice; open one for its games. Add folders
+  or single games inside, and right-click anything for its options. Settings > Games has artwork
+  and RetroAchievements.
+- **Controllers** work on every page. The PS or Xbox button opens the launcher.
 - **Tasks:** click the CPU / memory / graphics numbers in the top bar.
 - **Clean up** (in Tasks): closes your apps but keeps Discord, games, Wallpaper Engine and Frosty.
   You see the list first and can untick anything; it remembers. Apps are asked to close, never
@@ -62,7 +66,11 @@ it fails, the old version comes back, and `logs\update.log` says why. To stop it
 - Listens for the Windows key, to open its Start instead. Other keys are passed on, never stored or sent.
 - Reads the colors around its own menus from the screen, to draw the frosted glass. They're never saved.
 - Runs a small second copy of itself that brings the taskbar back if Frosty ever crashes.
-- Goes online for one thing of its own: looking for updates here on GitHub.
+- Goes online by itself only to look for updates here on GitHub.
+- If you allow it, looks through your drives and launchers for games. The list stays on your PC.
+- If you allow it, gets game artwork and details from Steam, LaunchBox, libretro and Wikipedia, by the
+  games' names. RetroAchievements and SteamGridDB are only used once you add your own key. Keys are
+  kept in `%APPDATA%\FrostyFE\games\library.json`.
 
 ## When something's wrong
 

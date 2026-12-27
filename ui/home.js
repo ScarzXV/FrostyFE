@@ -103,7 +103,8 @@ function hold(t) {
     g.vx += (e.clientX - g.lx - g.vx) * .35;
     g.lx = e.clientX;
     moveTo(t, e.clientX - g.dx, e.clientY - g.dy);
-    t.style.setProperty("--lean", Math.max(-10, Math.min(10, g.vx * .6)).toFixed(1) + "deg");
+    const most = t.widget ? 1.5 : 10; // something big barely needs to tip
+    t.style.setProperty("--lean", Math.max(-most, Math.min(most, g.vx * (t.widget ? .1 : .6))).toFixed(1) + "deg");
     // The app works out the landing spot, since the mouse may be over another monitor.
     if (g.busy) return;
     g.busy = true;

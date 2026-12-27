@@ -30,7 +30,7 @@ const GAME_FOLDERS: &[&str] = &[
     "\\steamapps\\common\\", "\\epic games\\", "\\xboxgames\\", "\\riot games\\", "\\gog games\\", "\\gog galaxy\\games\\", "\\ea games\\",
     "\\origin games\\", "\\ubisoft game launcher\\games\\", "\\rockstar games\\", "\\battle.net\\games\\", "\\roblox\\", "\\.minecraft\\", "\\minecraft\\",
 ];
-const LAUNCHERS: &[&str] = &[
+pub const LAUNCHERS: &[&str] = &[
     "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "epicwebhelper.exe", "riotclientservices.exe", "riotclientux.exe", "riot client.exe",
     "battle.net.exe", "eadesktop.exe", "ubisoftconnect.exe", "upc.exe", "galaxyclient.exe", "xboxpcapp.exe", "curseforge.exe", "overwolf.exe",
     "prismlauncher.exe", "modrinth app.exe", "minecraftlauncher.exe", "beammp-launcher.exe",
@@ -55,7 +55,7 @@ pub fn judge(exe: &str, titles: &[String], games: &HashSet<String>) -> Verdict {
 }
 
 /// Programs Windows has treated as games, from its own Game Bar records.
-fn known_games() -> HashSet<String> {
+pub fn known_games() -> HashSet<String> {
     let mut out = HashSet::new();
     unsafe {
         let mut root = HKEY::default();
@@ -96,6 +96,19 @@ pub fn is_game(w: &Win) -> bool {
         *c = Some((Instant::now(), known_games()));
     }
     judge(&w.ident.exe, &[w.title.to_lowercase()], &c.as_ref().unwrap().1) == Verdict::Keep
+}
+
+/// Windows made by browsers, players and chat apps. Fullscreen in one of these is a video.
+const APP_CLASSES: &[&str] = &["Chrome_WidgetWin_1", "Chrome_WidgetWin_0", "MozillaWindowClass", "ApplicationFrameWindow", "CabinetWClass", "PPTFrameClass", "screenClass", "wmplayer"];
+const PLAYERS: &[&str] = &["vlc.exe", "mpv.exe", "mpvnet.exe", "mpc-hc64.exe", "mpc-hc.exe", "mpc-be64.exe", "potplayermini64.exe", "plex.exe", "plex htpc.exe", "kodi.exe", "obs64.exe", "photos.exe"];
+/// Is a fullscreen window something you're playing? Games nobody has heard of count as well:
+/// it's enough that it isn't a browser, a player or an app.
+pub fn is_play(w: &Win) -> bool {
+    let class = crate::taskbar::class_of(windows::Win32::Foundation::HWND(w.hwnd as *mut _));
+    is_game(w) || playlike(file(&w.ident.exe), &class)
+}
+fn playlike(exe: &str, class: &str) -> bool {
+    !APP_CLASSES.contains(&class) && !PLAYERS.contains(&exe) && !exe.starts_with("discord") && !exe.starts_with("wallpaper") && !exe.is_empty() && !vitals::locked(exe)
 }
 
 /// Store apps all share one host program, so those go by their app id.
@@ -256,10 +269,14 @@ mod tests {
     }
     #[test]
     fn games_on_screen() {
-        let w = |e: &str, t: &str| Win { hwnd: 1, title: t.into(), ident: apps::Ident { exe: e.into(), ..Default::default() }, rect: Default::default(), minimized: false, framed_max: false };
+        let w = |e: &str, t: &str| Win { hwnd: 1, title: t.into(), ident: apps::Ident { exe: e.into(), ..Default::default() }, rect: Default::default(), minimized: false, framed: false };
         assert!(is_game(&w("c:\\java\\javaw.exe", "Minecraft 26.2 - Multiplayer")));
         assert!(is_game(&w("d:\\steamlibrary\\steamapps\\common\\rust\\rust.exe", "Rust")));
         assert!(!is_game(&w("c:\\p\\opera.exe", "Minecraft video")) && !is_game(&w("c:\\d\\discord.exe", "Discord")));
+        assert!(playlike("unknowngame.exe", "UnityWndClass") && playlike("pcsx2-qt.exe", "Qt691QWindowIcon"));
+        for (e, c) in [("opera.exe", "Chrome_WidgetWin_1"), ("discord.exe", "Chrome_WidgetWin_1"), ("vlc.exe", "Qt5QWindowIcon"), ("explorer.exe", "CabinetWClass")] {
+            assert!(!playlike(e, c), "{e}");
+        }
     }
     #[test]
     fn choices() {

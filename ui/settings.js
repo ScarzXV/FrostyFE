@@ -251,6 +251,52 @@ function generalTab() {
     later("Start with Windows", "Your own shortcuts", "Hot corners"),
   ];
 }
+const settingsRow = (text, hint, fn) => button("row set", text, fn, words(text, hint), svg("chev"));
+async function gamesTab() {
+  const d = await invoke("games_state"), c = cfg.games || {}, again = () => settingsTab("games");
+  const user = label(el("input", "typed"), "RetroAchievements name"), key = label(el("input", "typed"), "Web API key"), grid = label(el("input", "typed"), "SteamGridDB key"), say = el("p", "hint");
+  for (const [i, t] of [[user, "Your RetroAchievements name"], [key, "Web API key, from your settings page there"], [grid, "Your SteamGridDB API key"]]) { i.type = "text"; i.placeholder = t; i.spellcheck = false; i.autocomplete = "off"; i.maxLength = 200; }
+  const link = button("chip go", "Link", async () => {
+    say.textContent = "Checking";
+    try { await invoke("ra_link", { user: user.value, key: key.value }); sound("done"); again(); } catch (e) { say.textContent = e; sound("no"); }
+  }, "Link it");
+  const hiddenShelves = d.shelves.filter(s => s.hidden);
+  return [
+    part("Finding games",
+      sw("Look for games on this PC", "Launchers, emulators and their games. Checked again about once a day", d.search === true, v => invoke("games_allow", { what: "search", yes: v })),
+      d.search === true && settingsRow("Look again now", `${d.games.length} games so far`, () => { invoke("games_look"); sound("on"); go("games"); }),
+      sw("Get artwork and details online", "From Steam, LaunchBox, libretro and Wikipedia", d.art === true, v => invoke("games_allow", { what: "art", yes: v })),
+      ...hiddenShelves.map(s => line(s.name, "Hidden", button("chip", "Show " + s.name, async () => { await invoke("shelf_set", { id: s.id, what: "hidden", value: false }); again(); }, "Show it"))),
+      d.hidden > 0 && line("Hidden games", `${d.hidden} not shown`, button("chip", "Show hidden games", async () => { await invoke("games_unhide"); again(); }, "Show them all"))),
+    part("Launcher",
+      sw("Come back after a game", "When a game you started there ends", c.come_back !== false, v => put("games.come_back", v)),
+      sw("Pictures drift as you scroll", "", c.drift !== false, v => put("games.drift", v))),
+    part("RetroAchievements", el("p", "hint", "Achievements for older consoles. Free, and only for games you play in an emulator that supports them."),
+      d.ra ? line("Linked as " + d.ra, "Shown on each game and on the Achievements page", button("chip", "Unlink", async () => { await invoke("games_account", { what: "ra_key", value: "" }); await invoke("games_account", { what: "ra_user", value: "" }); again(); }, "Unlink"))
+        : el("div", "gform", user, key, el("div", "wbtns", link, button("chip", "Where is my key?", () => invoke("open_link", { url: "https://retroachievements.org/settings" }), svg("link"), "Where's my key?")), say)),
+    part("More artwork", el("p", "hint", "SteamGridDB has covers made by fans, and needs your own free key."),
+      d.grid ? line("SteamGridDB", "Your key is in use", button("chip", "Remove", async () => { await invoke("games_account", { what: "grid_key", value: "" }); again(); }, "Remove it"))
+        : el("div", "gform", grid, el("div", "wbtns", button("chip go", "Use this key", async () => { if (!grid.value.trim()) return sound("no"); try { await invoke("games_account", { what: "grid_key", value: grid.value }); sound("done"); again(); } catch (e) { note("key: " + e); sound("no"); } }, "Use it"), button("chip", "Get a key", () => invoke("open_link", { url: "https://www.steamgriddb.com/profile/preferences/api" }), svg("link"), "Get one")))),
+  ].filter(Boolean);
+}
+async function padTab() {
+  const c = { on: true, home: true, touch: true, rumble: true, swap: false, light: "shelf", ...cfg.pad }, p = await invoke("pads"), names = { ps4: "DualShock 4", ps5: "DualSense", xbox: "Xbox controller" };
+  const set = name => v => { cfg.pad = { ...c, ...cfg.pad, [name]: v }; return put("pad." + name, v); };
+  return [
+    part("Connected", ...(p.list.length ? p.list.map(x => line(names[x.kind] || "Controller", [x.kind !== "xbox" && (x.wired ? "USB" : "Bluetooth"), x.battery != null && x.battery + "%" + (x.charging ? ", charging" : "")].filter(Boolean).join(", "), svg("pad"))) : [el("p", "hint", "None right now. Plug one in or connect it with Bluetooth.")])),
+    part("Using it",
+      sw("Use controllers in Frosty", "Frosty lets go of them whenever a game is in front", c.on, set("on")),
+      sw("PS or Xbox button opens the launcher", "From anywhere except inside a game", c.home, set("home")),
+      sw("Swap ✕ and ○", "Or A and B on an Xbox controller", c.swap, set("swap")),
+      sw("Vibration", "A small tap when a game starts", c.rumble, set("rumble"))),
+    part("PlayStation controllers",
+      sw("Touchpad moves the mouse", "On the desktop and in Frosty", c.touch, set("touch")),
+      pickOne("Light bar", "", [["shelf", "Match the shelf"], ["accent", "Accent"], ["off", "Off"]], c.light, set("light")),
+      el("p", "hint", "Over Bluetooth, a few very old games may not notice the controller after Frosty has used it. Turning the controller off and on again fixes that.")),
+    part("Xbox button", sw("Windows' Game Bar opens as well", "Turn this off so the button is only Frosty's", p.game_bar, v => { invoke("game_bar", { on: v }); })),
+    resetTab("pad"),
+  ];
+}
 const updateTab = async () => [
   part("", ...updates(await invoke("update_state"))),
   part("Automatic", sw("Look for updates", "Every few hours, never during a game. Nothing installs until you say so", cfg.auto_update, v => put("auto_update", v))),
@@ -265,6 +311,8 @@ const TABS = [
   ["look", "brush", "Look", "Colors, glass and motion", lookTab],
   ["bars", "bar", "Bar and dock", "What's on them and how they hide", barsTab],
   ["desk", "apps", "Desktop", "Your tiles and folders", deskTab],
+  ["games", "pad", "Games", "The launcher, artwork and achievements", gamesTab],
+  ["pad", "tap", "Controller", "What each part of it does", padTab],
   ["wall", "image", "Wallpaper", "What's behind everything", wallTab],
   ["sound", "vol", "Sounds", "Soft, calm and all yours", () => [...soundTab(), resetTab("sound")]],
   ["find", "search", "Search", "Where Frosty looks", findTab],
@@ -296,7 +344,7 @@ async function settingsTab(id = prefs.tab) {
   prefs.body.scrollTop = same ? top : 0;
   if (!same) pvCalm();
   // Nothing to see for these.
-  prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more"].includes(id));
+  prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more", "games", "pad"].includes(id));
   previewSync(id);
 }
 function soundTab() {
@@ -335,14 +383,27 @@ const STEPS = [
   ["Right-click the desktop", "Make folders with your own pictures, add notes and other widgets, and drag them anywhere. Right-click one to change it.", () => scene("desk", el("i", "mtile"), el("i", "mtile two"), el("i", "mmenu"))],
   ["The snowflake has the rest", "Settings, updates and closing Frosty are all in there, at the start of the bar. If anything ever gets stuck, press Ctrl+Alt+Shift+F to get your normal desktop back.", () => scene("flake", el("i", "mflake", svg("frost")), el("i", "mmenu"))],
 ];
-let introAt = 0;
+/** What's new for people who already know Frosty, and the two things it always asks first. */
+const GAME_STEPS = [
+  ["Your games, all together", "Frosty Launcher puts Steam, Xbox, EA, emulators and everything else side by side. It's the Games page, or the PS or Xbox button on your controller.", () => gameScene()],
+  ["May Frosty look for your games?", "It checks your launchers and drives for games and emulators, and sorts what it finds. Nothing is moved or changed, and nothing leaves this PC.", () => gameScene(1), "search", ["Not now", "Yes, find them"]],
+  ["And get their artwork?", "Covers, descriptions and specs come from Steam, LaunchBox, libretro and Wikipedia. Only the games' names are looked up. Consoles need one 110 MB download.", () => gameScene(2), "art", ["Not now", "Yes, get artwork"]],
+];
+function gameScene(n = 0) {
+  const s = el("div", "scene slants s" + n, ...["#ffd76a", "#3f8fd2", "#5fb544", "#7d8fb3", "#d8473f"].map((c, i) => { const e = el("i", "", svg(["star", "pad", "pad", "disc", "disc"][i])); e.style.setProperty("--c", c); return e; }));
+  if (n) s.append(el("i", "mbadge", svg(n === 1 ? "search" : "image")));
+  return s;
+}
+STEPS.splice(-1, 0, ...GAME_STEPS);
+let introAt = 0, introList = STEPS;
 function introSheet() {
   const box = el("div", "intro sheet glass");
   box.setAttribute("role", "dialog"); label(box, "Welcome to Frosty");
   return box;
 }
-function showIntro() {
+function showIntro(onlyGames) {
   introAt = 0;
+  introList = onlyGames ? GAME_STEPS : STEPS;
   stage.page = "welcome";
   invoke("stage_page", { page: "welcome" });
   document.documentElement.classList.add("intro-on");
@@ -351,14 +412,17 @@ function showIntro() {
   if (!cfg.welcomed) { cfg.welcomed = true; invoke("set_option", { name: "welcomed", value: true, keep: true }); }
 }
 function introStep(by) {
-  introAt = Math.max(0, Math.min(STEPS.length - 1, introAt + by));
-  const said = v => typeof v === "function" ? v() : v, [title, text, art] = STEPS[introAt], last = introAt === STEPS.length - 1;
+  introAt = Math.max(0, Math.min(introList.length - 1, introAt + by));
+  const said = v => typeof v === "function" ? v() : v, [title, text, art, ask, words] = introList[introAt], last = introAt === introList.length - 1;
   if (by) sound("slide");
   const next = button("chip go", last ? "Finish" : "Next", () => (last ? leave() : introStep(1)), last ? "Start using Frosty" : introAt ? "Next" : "Show me");
+  // A question only moves on once it has an answer, either way.
+  const answer = yes => () => { invoke("games_allow", { what: ask, yes }); sound(yes ? "on" : "off"); last ? go("games", true) || invoke("stage_page", { page: "games" }) : introStep(1); };
   next.dataset.quiet = "";
-  const back = introAt ? button("chip", "Back", () => introStep(-1), "Back") : button("chip", "Skip", leave, "Skip");
+  if (ask) { next.replaceChildren(words[1]); label(next, words[1]); next.onclick = answer(true); }
+  const back = ask ? button("chip", words[0], answer(false), words[0]) : introAt ? button("chip", "Back", () => introStep(-1), "Back") : introList === GAME_STEPS ? button("chip", "Later", leave, "Later") : button("chip", "Skip", leave, "Skip");
   back.dataset.quiet = "";
-  const dots = el("div", "steps", ...STEPS.map((_, i) => el("i", i === introAt ? "on" : "")));
-  label(dots, `Step ${introAt + 1} of ${STEPS.length}`).setAttribute("role", "img");
+  const dots = el("div", "steps", ...introList.map((_, i) => el("i", i === introAt ? "on" : "")));
+  label(dots, `Step ${introAt + 1} of ${introList.length}`).setAttribute("role", "img");
   S.intro.replaceChildren(art(), el("h2", "", said(title)), el("p", "", said(text)), dots, el("div", "foot", back, next));
 }

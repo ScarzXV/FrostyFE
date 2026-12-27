@@ -395,6 +395,10 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
         crate::tray::start(&app);
     }
     crate::search::refresh(&shared.lock().unwrap().config.clone());
+    crate::games::spawn(app.clone());
+    crate::pad::spawn(app.clone());
+    // New to the launcher? Frosty asks before it looks for games or goes online for artwork.
+    let asked = crate::games::with(|l| l.search.is_some() && l.art.is_some());
     // The very first start: show the few gestures there are to know.
     if !shared.lock().unwrap().config.welcomed {
         let a = app.clone();
@@ -402,6 +406,17 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
             std::thread::sleep(Duration::from_millis(1800));
             let main = monitors::all().iter().position(|m| m.rect.left == 0 && m.rect.top == 0);
             stage::open(&a, "welcome", main);
+        });
+    } else if !asked {
+        let a = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(2500));
+            // Not on top of a game that's already going.
+            while vitals::PAUSED.load(Relaxed) {
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            let main = monitors::all().iter().position(|m| m.rect.left == 0 && m.rect.top == 0);
+            stage::open(&a, "welcome-games", main);
         });
     }
     // Explorer hands the taskbar's space back a moment later, so settle once more.
@@ -562,12 +577,12 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
             layout.set_full(&full);
             hidden = full.clone();
         }
-        // Two levels. A fullscreen app you're actually in stops everything. A fullscreen game
-        // on any monitor, even while you're in another window, stops all animation. A video on
-        // another monitor does neither.
-        let game = wins.iter().any(|w| w.hwnd == front && mons.iter().any(|m| apps::covers(w, &m.rect)));
+        // Two levels. A fullscreen game you're actually in stops everything. A fullscreen game
+        // on any monitor, even while you're in another window, stops all animation. Videos,
+        // and apps that only fill a monitor, do neither.
+        let game = wins.iter().any(|w| w.hwnd == front && mons.iter().any(|m| apps::covers(w, &m.rect)) && crate::cleanup::is_play(w));
         if vitals::PAUSED.swap(game, Relaxed) != game {
-            crate::log!("front", "fullscreen app in use: {game}");
+            crate::log!("front", "fullscreen game in use: {game}");
         }
         let still = game || full.iter().any(|f| f.1);
         if still != quiet {

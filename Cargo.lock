@@ -864,9 +864,11 @@ dependencies = [
 
 [[package]]
 name = "frostyfe"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
+ "md-5",
  "native-tls",
  "png 0.17.16",
  "serde",
@@ -1695,6 +1697,16 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
 ]
 
 [[package]]

@@ -217,16 +217,19 @@ const PANELS = {
       row("sort", "Tidy up", () => invoke("tidy")),
     ];
   },
-  // Small things that work right on the desktop.
-  widgets: () => [
-    el("header", "slim", svg("grid"), el("h2", "", "Add a widget")),
-    el("div", "tiles three", ...Object.entries(WIDGETS).map(([k, w]) => tile(w.icon, w.name, () => { invoke("widget_add", { kind: k }); sound("make"); }))),
-    el("p", "say note", "Drag it anywhere. Right-click it for its size and color."),
-  ],
+  // Small things that work right on the desktop, each shown as it really looks.
+  widgets() {
+    sheetWide = 616;
+    return [
+      el("header", "slim", svg("grid"), el("h2", "", "Add a widget")),
+      widgetGallery(k => { shut(); invoke("widget_add", { kind: k }); sound("make"); }),
+      el("p", "say note", "Drag it anywhere. Right-click it for its size, color and choices."),
+    ];
+  },
   // A widget you can type in, opened right over it.
   async edit(p) {
     const it = await invoke("item_info", { path: p.id });
-    return it && editWidget(it);
+    return it && editWidget(it, p.size);
   },
   // Create folder: name, size and color, with the tile changing as you choose.
   create(p) {
@@ -316,6 +319,7 @@ const PANELS = {
       tile("apps", "Apps", () => invoke("open_stage", { page: "start" })),
       tile("search", "Search", () => invoke("open_stage", { page: "search" })),
       tile("pulse", "Tasks", () => invoke("open_stage", { page: "tasks" }))),
+    row("pad", "Games", () => invoke("open_stage", { page: "games" })),
     row("folder", "Files", () => invoke("open_files", { path: "" })),
     row("gear", "Windows settings", () => act("settings")),
     el("h3", "", "Make it yours"),
@@ -420,8 +424,10 @@ function paintGlass() {
 }
 /** Right-click on a widget. */
 function widgetMenu(it, path) {
-  const look = (what, value) => invoke("set_look", { path, what, value });
+  const look = (what, value) => { it[what] = value; return invoke("set_look", { path, what, value }); };
   const w = WIDGETS[it.widget] || { icon: "grid", name: it.name };
+  let data = { ...(it.data || {}) };
+  const set = patch => { data = JSON.parse(JSON.stringify({ ...data, ...patch })); return invoke("widget_save", { id: path, data }).catch(e => note("widget: " + e)); };
   const full = ["notes", "todo"].includes(it.widget) && JSON.stringify(it.data || {}).length > 12;
   const del = button("row", "Remove", () => {
     if (full && !del.classList.contains("sure")) { del.classList.add("sure"); $("span", del).textContent = "Remove it and what's in it?"; return; }
@@ -429,19 +435,26 @@ function widgetMenu(it, path) {
     sound("gone");
     invoke("delete_item", { path });
   }, svg("x"), el("span", "", "Remove"));
+  const face = el("i", "wdot", svg(w.icon));
+  const paint = c => { c ? face.style.setProperty("--c", c) : face.style.removeProperty("--c"); };
+  paint(it.color);
   return [
-    el("header", "slim", svg(w.icon), el("h2", "", w.name)),
-    w.edit && button("row", "Open", () => invoke("open_panel", { kind: "edit", id: path, x: 0 }), svg("pen"), el("span", "", it.widget === "calc" ? "Use the keyboard" : "Edit")),
+    el("header", "slim", face, el("div", "names", el("h2", "", w.name), el("small", "", w.tip || ""))),
+    w.edit && button("row", "Open", () => invoke("open_panel", { kind: "edit", id: path, x: 0 }), svg("pen"), el("span", "", { calc: "Open with the keyboard", clock: "Choose a city", timer: "Set the time" }[it.widget] || "Edit")),
+    ...(w.opts?.(data, set) || []),
     el("h3", "", "Size"), choice(SIZES, it.size, v => look("size", v)),
-    el("h3", "", "Color"), colors(it.color, c => look("color", c)),
+    el("h3", "", "Color"), colors(it.color, c => { paint(c); return look("color", c); }),
     el("div", "gap"), del,
   ];
 }
+/** How wide, and at least how tall, the next pop-out is. */
+let sheetWide = 340, sheetTall = 0;
 async function openPanel(p) {
   lastWords?.();
   turn = p.turn;
   focusNext = null;
   panelVitals = trayGrid = updateView = null;
+  sheetWide = 340; sheetTall = 0; samples.clear();
   const kids = await PANELS[p.kind](p);
   if (!kids || turn !== p.turn) return;
   let sheet = $("#sheet");
@@ -453,7 +466,10 @@ async function openPanel(p) {
   document.documentElement.classList.remove("in", "leave");
   for (const e of ["bottom", "left", "right"]) document.documentElement.classList.toggle("from-" + e, p.from === e);
   const inner = $(".inner");
+  sheet.style.width = sheetWide + "px";
+  sheet.dataset.kind = p.kind;
   inner.style.maxHeight = p.max + "px";
+  inner.style.minHeight = Math.min(p.max, sheetTall) + "px";
   inner.replaceChildren(...kids.filter(Boolean));
   [...inner.children].forEach((c, i) => c.style.setProperty("--i", i));
   tick();
@@ -468,7 +484,7 @@ async function openPanel(p) {
   setTimeout(reveal, 60);
   sound("open");
 }
-VIEWS.panel = { draw() {}, vitals() { panelVitals?.(); } };
+VIEWS.panel = { draw() {}, vitals() { panelVitals?.(); vitalsWidgets(); } };
 if (kind === "panel") {
   me.listen("ring", e => glassTo(e.payload));
   me.listen("panel", e => openPanel(e.payload));

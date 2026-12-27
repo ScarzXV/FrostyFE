@@ -109,6 +109,15 @@ pub fn set(c: &mut Config, t: &mut Value, name: &str, v: &Value) -> Option<After
         "win_key" => c.win_key = v.as_bool()?,
         "tray_icons" => c.tray_icons = v.as_bool()?,
         "auto_update" => c.auto_update = v.as_bool()?,
+        // games and controllers
+        "games.come_back" => c.games.come_back = v.as_bool()?,
+        "games.drift" => c.games.drift = v.as_bool()?,
+        "pad.on" => c.pad.on = v.as_bool()?,
+        "pad.home" => c.pad.home = v.as_bool()?,
+        "pad.touch" => c.pad.touch = v.as_bool()?,
+        "pad.rumble" => c.pad.rumble = v.as_bool()?,
+        "pad.swap" => c.pad.swap = v.as_bool()?,
+        "pad.light" => c.pad.light = v.as_str().filter(|s| ["shelf", "accent", "off"].contains(s))?.into(),
         "welcomed" => c.welcomed = v.as_bool()?,
         _ => return None,
     }
@@ -199,6 +208,7 @@ pub fn reset(c: &mut Config, t: &mut Value, tab: &str) -> Option<After> {
             after.theme = true;
         }
         "sound" => c.sound = d.sound,
+        "pad" => c.pad = d.pad,
         _ => return None,
     }
     Some(after)

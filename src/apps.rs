@@ -36,7 +36,9 @@ pub struct Win {
     pub ident: Ident,
     pub rect: RECT,
     pub minimized: bool,
-    pub framed_max: bool,
+    /// Has a frame you can drag to resize, or is simply maximized. Discord, browsers and the
+    /// like fill a monitor this way, and drop the frame only when they go truly fullscreen.
+    pub framed: bool,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -322,14 +324,14 @@ pub fn open_windows(cache: &mut HashMap<isize, Ident>) -> Vec<Win> {
             let n = GetWindowTextW(h, &mut t) as usize;
             let mut rect = RECT::default();
             let _ = GetWindowRect(h, &mut rect);
-            let framed = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32).contains(WS_CAPTION);
+            let style = WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32);
             Win {
                 hwnd: key,
                 title: String::from_utf16_lossy(&t[..n]),
                 ident: cache.entry(key).or_insert_with(|| identify(h)).clone(),
                 rect,
                 minimized: IsIconic(h).as_bool(),
-                framed_max: framed && IsZoomed(h).as_bool(),
+                framed: style.contains(WS_THICKFRAME) || (style.contains(WS_CAPTION) && IsZoomed(h).as_bool()),
             }
         })
         .collect()
@@ -337,7 +339,7 @@ pub fn open_windows(cache: &mut HashMap<isize, Ident>) -> Vec<Win> {
 
 pub fn covers(w: &Win, m: &RECT) -> bool {
     !w.minimized
-        && !w.framed_max
+        && !w.framed
         && w.rect.left <= m.left
         && w.rect.top <= m.top
         && w.rect.right >= m.right
@@ -597,7 +599,7 @@ mod tests {
         Ident { aumid: a.into(), exe: e.into() }
     }
     fn win(h: isize, i: Ident, r: [i32; 4]) -> Win {
-        Win { hwnd: h, title: format!("w{h}"), ident: i, rect: RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }, minimized: false, framed_max: false }
+        Win { hwnd: h, title: format!("w{h}"), ident: i, rect: RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }, minimized: false, framed: false }
     }
     #[test]
     fn favorites() {
@@ -646,7 +648,10 @@ mod tests {
         assert!(fullscreen_on(&v, &a).is_some());
         assert!(fullscreen_on(&v, &portrait).is_none());
         let over = win(3, id("", "n"), [100, 100, 500, 500]);
-        assert!(fullscreen_on(&[over, game], &a).is_none());
+        assert!(fullscreen_on(&[over, game.clone()], &a).is_none());
+        // Discord filling a side monitor is maximized, not fullscreen.
+        let big = Win { framed: true, ..game };
+        assert!(!covers(&big, &a) && fullscreen_on(&[big], &a).is_none());
     }
     #[test]
     fn real_icon_and_windows() {

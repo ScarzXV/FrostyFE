@@ -1,12 +1,12 @@
 "use strict";
 // Start, Files, Search, Tasks and Settings side by side. Changing page slides the whole scene.
-const PAGES = ["start", "files", "search", "tasks", "settings"];
+const PAGES = ["start", "games", "files", "search", "tasks", "settings"];
 const stage = { page: "start", open: false, sel: 0, hits: [], tasks: [], history: [], sort: "cpu", only: true, q: "" };
 const leave = () => invoke("close_stage");
 let S = null; // the parts that get updated
 
 function buildStage() {
-  const nav = el("nav", "glass", el("i", "pill"), ...[["apps", "Apps"], ["folder", "Files"], ["search", "Search"], ["pulse", "Tasks"], ["gear", "Settings"]].map(([i, t], n) =>
+  const nav = el("nav", "glass", el("i", "pill"), ...[["apps", "Apps"], ["pad", "Games"], ["folder", "Files"], ["search", "Search"], ["pulse", "Tasks"], ["gear", "Settings"]].map(([i, t], n) =>
     button("", t, () => go(PAGES[n]), svg(i), el("span", "", t))));
   S = {
     nav, back: el("div", "dimmer"), track: el("div", "track"),
@@ -32,7 +32,7 @@ function buildStage() {
   S.only = only;
   const tasks = el("section", "page tasks", el("div", "sheet glass", S.cards,
     el("div", "tools", el("label", "filter", svg("search"), S.tq), el("span", "tright", only, button("chip go", "Clean up", openClean, svg("broom"), "Clean up"))), head, S.list, cleanSheet()));
-  S.track.append(start, filesPage(), search, tasks, settingsPage());
+  S.track.append(start, gamesPage(), filesPage(), search, tasks, settingsPage());
   S.intro = introSheet();
   S.track.childNodes.forEach((p, n) => {
     p.style.setProperty("--n", n); p.onmousedown = e => { if (e.target === p || e.target === S.out) leave(); }; });
@@ -59,6 +59,7 @@ function go(page, from) {
   if (page === "tasks") drawTasks();
   if (page === "files") goFolder(files.path);
   if (page === "settings") settingsTab();
+  if (page === "games") openGames();
   if (!from) note("slide to " + page);
   if (!from) invoke("stage_page", { page });
 }
@@ -242,7 +243,7 @@ if (kind === "stage") {
     drawCards();
     shutClean();
     root.classList.remove("intro-on");
-    if (page === "welcome") showIntro(); else { go(page, true); sound("open"); }
+    if (page.startsWith("welcome")) showIntro(page === "welcome-games"); else { go(page, true); sound("open"); }
     drawPower();
     void root.offsetWidth;
     await invoke("stage_ready", { turn });
@@ -253,7 +254,7 @@ if (kind === "stage") {
     const once = () => { if (!done) { done = true; reveal(); } };
     requestAnimationFrame(once);
     setTimeout(once, 60);
-    if (page !== "welcome") checkUp(page);
+    if (!page.startsWith("welcome")) checkUp(page);
   });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("page", e => { go(e.payload, true); sound("slide"); });
@@ -264,10 +265,11 @@ if (kind === "stage") {
     if (stage.page === "welcome") {
       if (e.key === "Escape") leave();
       if (e.key === "ArrowLeft") introStep(-1);
-      if (e.key === "ArrowRight" && introAt < STEPS.length - 1) introStep(1);
+      if (e.key === "ArrowRight" && introAt < introList.length - 1) introStep(1);
       return;
     }
     if (e.key === "Escape" && !C.box.hidden) return shutClean();
+    if (stage.page === "games" && !(e.key === "Tab" && e.ctrlKey)) { gamesKey(e); return; }
     if (e.key === "Escape") { S.q.value && stage.page === "search" ? (S.q.value = "", runSearch("")) : leave(); return; }
     if (e.key === "Tab" && e.ctrlKey) { e.preventDefault(); return go(PAGES[(at + (e.shiftKey ? PAGES.length - 1 : 1)) % PAGES.length]); }
     if (stage.page === "files") return filesKey(e);

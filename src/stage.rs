@@ -1,7 +1,7 @@
 //! The full-screen layer that holds Start, Search and Tasks, and the small pop-up panel.
 use crate::{apps, capture, config, config::Edge, layout, monitors, screens, vitals, Shared};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::*};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use windows::Win32::Foundation::*;
@@ -27,6 +27,11 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Panel { key: String::new(), open: false, turn: 0, x: 0, y: 0, from: Edge::Top, mon: None, closed: None }
+    }
+}
+impl Panel {
+    pub fn is_open(&self) -> bool {
+        self.open
     }
 }
 #[derive(Default, Debug)]
@@ -162,6 +167,22 @@ pub fn open(app: &AppHandle, page: &str, on: Option<usize>) {
     });
 }
 
+/// The monitor it's on, or was last.
+pub fn on(app: &AppHandle) -> usize {
+    app.state::<Shared>().lock().unwrap().stage.mon
+}
+/// Opens a page, but leaves things alone if it's already showing.
+pub fn come_back(app: &AppHandle, page: &str, on: usize) {
+    let there = {
+        let st = app.state::<Shared>();
+        let s = st.lock().unwrap();
+        s.stage.open && s.stage.page == page
+    };
+    if !there {
+        open(app, page, Some(on));
+    }
+}
+
 /// Opens the Files page at a folder. Unlike `open`, asking twice never closes it.
 pub fn open_files(app: &AppHandle, path: &str, on: Option<usize>) {
     let _ = app.emit_to("stage", "goto", path);
@@ -236,11 +257,11 @@ pub fn desk_menu(app: &AppHandle, label: &str) {
     if LAST.lock().unwrap().replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(350)) {
         return;
     }
-    open_panel(app, label, "desk", Some("frosty:".into()), 0.0, None);
+    open_panel(app, label, "desk", Some("frosty:".into()), 0.0, None, None);
 }
 /// `at` is the button's center along the calling window, in unscaled pixels. A widget gives
 /// its top as well, and its editor opens right over it.
-pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, at: f64, top: Option<f64>) {
+pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, at: f64, top: Option<f64>, size: Option<[f64; 2]>) {
     // Right-click menus open at the mouse; the rest open at their button.
     let menu = matches!(kind, "item" | "desk" | "create" | "apps" | "widgets") || (kind == "edit" && label == "panel");
     let from_menu = menu && label == "panel"; // one menu leading to another stays put
@@ -316,7 +337,7 @@ pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, 
     let _ = app.emit_to(
         "panel",
         "panel",
-        json!({ "kind": kind, "id": id, "taskbar": wanted, "turn": turn, "below": from == Edge::Top, "from": from, "max": m.h() as f64 / m.scale * 0.76 }),
+        json!({ "kind": kind, "id": id, "taskbar": wanted, "turn": turn, "below": from == Edge::Top, "from": from, "size": size, "max": m.h() as f64 / m.scale * 0.76 }),
     );
 }
 
@@ -341,11 +362,14 @@ pub fn measure_panel(app: &AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
     let first = capture::ring(&outer, &m.rect).unwrap_or_default();
     let (a, mut last) = (app.clone(), first.clone());
     let mut cost = Duration::ZERO;
+    // A menu that grows is measured again. Only the newest watcher goes on.
+    static WATCH: AtomicU32 = AtomicU32::new(0);
+    let mine = WATCH.fetch_add(1, AcqRel) + 1;
     std::thread::spawn(move || loop {
         // Every look makes the graphics card wait. Where that's slow, look less often, so the
         // wallpaper behind doesn't stutter.
         std::thread::sleep(Duration::from_millis(200).max(cost * 5));
-        if a.state::<Shared>().lock().unwrap().panel.turn != turn {
+        if WATCH.load(Acquire) != mine || a.state::<Shared>().lock().unwrap().panel.turn != turn {
             return;
         }
         let t = Instant::now();

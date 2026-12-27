@@ -9,9 +9,11 @@ mod cleanup;
 mod config;
 mod desktop;
 mod engine;
+mod games;
 mod layout;
 mod monitors;
 mod options;
+mod pad;
 mod screens;
 mod search;
 mod stage;
@@ -266,7 +268,7 @@ async fn power(app: AppHandle, what: String) {
 #[tauri::command]
 async fn open_stage(app: AppHandle, window: WebviewWindow, page: String) {
     let on = layout::index(window.label());
-    if ["start", "files", "search", "tasks", "settings"].contains(&page.as_str()) {
+    if ["start", "games", "files", "search", "tasks", "settings"].contains(&page.as_str()) {
         stage::open(&app, &page, on);
     }
 }
@@ -288,11 +290,11 @@ async fn close_stage(app: AppHandle) {
     stage::close(&app)
 }
 #[tauri::command]
-async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64, y: Option<f64>) {
+async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64, y: Option<f64>, size: Option<[f64; 2]>) {
     if kind == "desk" && window.label().starts_with("home") {
         return stage::desk_menu(&app, window.label());
     }
-    stage::open_panel(&app, window.label(), &kind, id, x, y)
+    stage::open_panel(&app, window.label(), &kind, id, x, y, size)
 }
 #[tauri::command]
 async fn measure_panel(app: AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
@@ -469,6 +471,170 @@ fn change(app: &AppHandle, keep: bool, f: impl FnOnce(&mut config::Config, &mut 
 async fn choose_folder(app: AppHandle) -> Option<String> {
     desktop::choose_folder(&app)
 }
+
+// ---------- games ----------
+
+#[tauri::command]
+async fn games_state() -> Value {
+    games::view()
+}
+#[tauri::command]
+async fn games_recent() -> Vec<Value> {
+    games::recent(6)
+}
+#[tauri::command]
+async fn games_systems() -> Value {
+    games::all_systems()
+}
+/// Your answer to whether Frosty may look for games, or fetch artwork.
+#[tauri::command]
+async fn games_allow(what: String, yes: bool) {
+    games::answer(&what, yes)
+}
+#[tauri::command]
+async fn games_look() {
+    std::thread::spawn(|| games::look(true));
+}
+/// Everything for a game's own page. The slower parts come in game_facts and game_trophies.
+#[tauri::command]
+async fn game_info(id: String) -> Option<Value> {
+    let g = games::with(|l| l.game(&id).cloned())?;
+    let sys = games::with(|l| l.shelf(&g.shelf).map(|s| (s.name.clone(), s.system.clone(), s.player.clone())))?;
+    let args = match &g.run {
+        games::Run::Exe { args, .. } => Some(args.clone()),
+        _ => None,
+    };
+    let emu = games::systems::emu(&sys.2).map(|e| e.name.to_string()).or_else(|| sys.2.rsplit('\\').next().filter(|f| !f.is_empty()).map(|f| f.trim_end_matches(".exe").to_string()));
+    Some(json!({ "game": g, "info": games::art::info(&id), "shelf": sys.0, "system": sys.1, "machine": games::art::machine(&sys.1), "player": emu, "args": args, "pc": games::facts::pc() }))
+}
+#[tauri::command]
+async fn game_facts(id: String) -> Option<Value> {
+    let g = games::with(|l| l.game(&id).cloned())?;
+    Some(games::facts::of(&g))
+}
+#[tauri::command]
+async fn game_trophies(id: String) -> Result<Value, String> {
+    let g = games::with(|l| l.game(&id).cloned()).ok_or("That game isn't in your library any more.")?;
+    games::trophies::of(&g)
+}
+#[tauri::command]
+async fn trophies() -> Value {
+    games::trophies::showcase()
+}
+#[tauri::command]
+async fn game_play(window: WebviewWindow, app: AppHandle, id: String, disc: Option<usize>) -> Result<(), String> {
+    let from = (window.label() == "stage").then(|| stage::on(&app));
+    games::play::start(&id, disc.unwrap_or(0), from)
+}
+#[tauri::command]
+async fn game_set(id: String, what: String, value: Value) -> Result<(), String> {
+    games::set(&id, &what, &value)
+}
+#[tauri::command]
+async fn game_remove(id: String) {
+    games::remove(&id)
+}
+#[tauri::command]
+async fn game_folder(id: String) {
+    let at = games::with(|l| l.game(&id).map(|g| match &g.run {
+        games::Run::Rom(p) => format!("/select,\"{p}\""),
+        games::Run::Exe { path, .. } => format!("/select,\"{path}\""),
+        _ => format!("\"{}\"", g.dir),
+    }));
+    if let Some(a) = at.filter(|a| a.len() > 2) {
+        apps::launch(apps::Target::Run("explorer.exe".into(), a));
+    }
+}
+#[tauri::command]
+async fn shelf_set(id: String, what: String, value: Value) -> Result<(), String> {
+    games::set_shelf(&id, &what, &value)
+}
+#[tauri::command]
+async fn shelf_new(system: String, name: String, color: String, player: String) -> Result<String, String> {
+    games::new_shelf(&system, &name, &color, &player)
+}
+/// Brings every hidden game back.
+#[tauri::command]
+async fn games_unhide() {
+    games::change(|l| l.games.iter_mut().for_each(|g| g.hidden = false));
+}
+/// Opens the launcher a shelf of your own was made for.
+#[tauri::command]
+async fn shelf_open(id: String) {
+    let p = games::with(|l| l.shelf(&id).map(|s| s.player.clone())).unwrap_or_default();
+    if std::path::Path::new(&p).is_file() {
+        apps::launch(apps::Target::Path(p));
+    }
+}
+/// Adds a folder's games, now and whenever Frosty looks again. Gives back how many were new.
+#[tauri::command]
+async fn shelf_folder(app: AppHandle, id: String) -> Result<Option<usize>, String> {
+    let sys = games::with(|l| l.shelf(&id).map(|s| (s.system.clone(), s.folders.clone()))).ok_or("That shelf isn't there any more.")?;
+    let Some(p) = desktop::choose(&app, "folder", "Choose a folder of games") else { return Ok(None) };
+    let mut l = sys.1;
+    if !l.contains(&p) {
+        l.push(p.clone());
+    }
+    games::set_shelf(&id, "folders", &json!(l))?;
+    let n = games::add_from(&id, &sys.0, std::path::Path::new(&p));
+    games::art::start();
+    Ok(Some(n))
+}
+#[tauri::command]
+async fn shelf_file(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let Some(p) = desktop::choose(&app, "file", "Choose a game") else { return Ok(None) };
+    games::add_file(&id, &p).map(Some)
+}
+/// Lets you choose a picture or a program. None when cancelled.
+#[tauri::command]
+async fn choose_path(app: AppHandle, what: String) -> Option<String> {
+    desktop::choose(&app, &what, if what == "exe" { "Choose a program" } else { "Choose a picture" })
+}
+#[tauri::command]
+async fn games_account(what: String, value: String) -> Result<(), String> {
+    games::set_account(&what, &value)
+}
+#[tauri::command]
+async fn ra_link(user: String, key: String) -> Result<(), String> {
+    games::trophies::link(&user, &key)
+}
+/// A web page about a game, in your browser. Only the sites Frosty itself uses.
+#[tauri::command]
+async fn open_link(app: AppHandle, url: String) {
+    let ok = ["https://retroachievements.org/", "https://store.steampowered.com/app/", "https://www.steamgriddb.com/", "https://www.youtube.com/", "https://gamesdb.launchbox-app.com/"];
+    if ok.iter().any(|o| url.starts_with(o)) && !url.contains(char::is_whitespace) {
+        apps::launch(apps::Target::Path(url));
+        stage::close(&app);
+    }
+}
+
+// ---------- controllers ----------
+
+#[tauri::command]
+async fn pads() -> Value {
+    json!({ "list": pad::list(), "game_bar": pad::game_bar() })
+}
+#[tauri::command]
+async fn pad_light(color: String) {
+    pad::light(&color)
+}
+#[tauri::command]
+async fn pad_buzz(strong: bool) {
+    pad::buzz(strong)
+}
+#[tauri::command]
+async fn pad_point(app: AppHandle, window: WebviewWindow, x: f64, y: f64) {
+    pad::point(&app, window.label(), x, y)
+}
+#[tauri::command]
+async fn game_bar(on: bool) {
+    pad::set_game_bar(on)
+}
+#[tauri::command]
+async fn media_art() -> String {
+    vitals::cover()
+}
+
 #[tauri::command]
 async fn tidy(app: AppHandle) {
     desktop::tidy(&app)
@@ -573,8 +739,20 @@ fn main() {
             reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
-            pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, tile_match, widget_add, widget_save, update_state, update_now
+            pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, tile_match, widget_add, widget_save, update_state, update_now, media_art,
+            games_state, games_recent, games_systems, games_allow, games_look, games_unhide, game_info, game_facts, game_trophies, trophies, game_play, game_set, game_remove, game_folder,
+            shelf_set, shelf_new, shelf_open, shelf_folder, shelf_file, choose_path, games_account, ra_link, open_link, pads, pad_light, pad_buzz, pad_point, game_bar
         ])
+        .register_asynchronous_uri_scheme_protocol("art", |_, req, reply| {
+            let path = req.uri().path().to_string();
+            std::thread::spawn(move || {
+                let r = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
+                reply.respond(match games::pics::serve(&path) {
+                    Some((b, mime)) => r.header("Content-Type", mime).header("Cache-Control", "max-age=31536000, immutable").body(b),
+                    None => r.status(404).body(vec![]),
+                }.unwrap());
+            });
+        })
         .setup(move |app| {
             let (tx, rx) = std::sync::mpsc::channel();
             let _ = engine::TX.set(tx);

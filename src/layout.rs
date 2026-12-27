@@ -66,6 +66,12 @@ pub fn hide(h: HWND) {
 pub fn visible(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() }
 }
+/// Is this one of Frosty's own windows?
+pub fn find_ours(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid == std::process::id()
+}
 pub fn find(app: &AppHandle, label: &str) -> Option<HWND> {
     app.get_webview_window(label).and_then(|w| hwnd(&w))
 }
