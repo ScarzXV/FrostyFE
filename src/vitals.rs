@@ -53,6 +53,8 @@ pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 /// A game is on screen somewhere: measure less often, animate nothing.
 pub static QUIET: AtomicBool = AtomicBool::new(false);
+/// A widget on the desktop shows these numbers.
+pub static HOME: AtomicBool = AtomicBool::new(false);
 pub static LATEST: Mutex<Option<Vitals>> = Mutex::new(None);
 
 pub fn send(m: Msg) {
@@ -374,7 +376,7 @@ fn push(app: &AppHandle, v: &Vitals) {
     let mut l = LATEST.lock().unwrap();
     if l.as_ref() != Some(v) {
         *l = Some(v.clone());
-        crate::layout::tell(app, &["bar", "panel", "stage"], "vitals", v.clone());
+        crate::layout::tell(app, if HOME.load(Relaxed) { &["bar", "panel", "stage", "home"] } else { &["bar", "panel", "stage"] }, "vitals", v.clone());
     }
 }
 

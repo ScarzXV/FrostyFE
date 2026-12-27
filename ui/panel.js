@@ -91,6 +91,9 @@ function flip(icon, text, on, set) {
   return b;
 }
 const SIZES = [["s", "Small"], ["m", "Medium"], ["l", "Large"]];
+const FITS = [["fill", "Fill"], ["inset", "Inset"], ["bare", "Picture only"]];
+/** The one size setting for the desktop. The slider in Settings and this one are the same. */
+const ICON_RANGE = [48, 200, 4];
 const tint = (t, c) => { c ? t.style.setProperty("--c", c) : t.style.removeProperty("--c"); t.classList.toggle("tinted", !!c); };
 const option = (name, value, keep = true) => invoke("set_option", { name, value, keep });
 
@@ -124,6 +127,7 @@ const PANELS = {
     const renaming = p.id.startsWith("rename:"), path = renaming ? p.id.slice(7) : p.id;
     const it = await invoke("item_info", { path });
     if (!it) return null;
+    if (it.type === "widget") return widgetMenu(it, path);
     const box = it.type === "folder", say = el("p", "say");
     say.hidden = true;
     const fail = e => { say.textContent = e; say.hidden = false; refit(); };
@@ -138,7 +142,7 @@ const PANELS = {
       try { await invoke("rename_item", { path, name: name.value }); shut(); } catch (err) { fail(err); }
     };
     const look = (what, value) => invoke("set_look", { path, what, value });
-    const face = newTile(it);
+    const face = newTile(it), own = it.size !== "m" || it.fit;
     const what = box ? (it.count === 1 ? "1 item inside" : `${it.count} items inside`) : it.missing ? "Moved or deleted" : it.type === "app" ? "App"
       : it.kind === "folder" ? "Folder" : it.ext ? it.ext.slice(1).toUpperCase() + " file" : "File";
     // Tiles are only links, so taking one off is harmless. Real files get the stronger words.
@@ -160,7 +164,10 @@ const PANELS = {
       el("h3", "", "Color"),
       colors(it.color, c => { tint(face, c); return look("color", c); }),
       el("h3", "", "Size"),
-      choice(SIZES, it.size, v => look("size", v)),
+      choice(SIZES, it.size, v => { it.size = v; dressTile(face, it); return look("size", v); }),
+      el("h3", "", it.kind === "folder" && !it.custom ? "Button" : "Picture"),
+      choice(it.kind === "folder" && !it.custom ? [["fill", "On glass"], ["bare", "Folder only"]] : FITS, it.kind === "folder" && !it.custom && fitOf(it) === "inset" ? "fill" : fitOf(it), v => { it.fit = v; dressTile(face, it); return look("fit", v); }),
+      it.ours && own && row("undo", "Match the others", async () => { await look("size", "m"); look("fit", null); }),
       el("div", "gap"),
       it.ours && it.parent !== "frosty:" && row("move", "Move to the desktop", () => invoke("tile_move", { path, parent: "frosty:" })),
       it.type !== "folder" && it.type !== "app" && !it.missing && row("search", "Show in Explorer", () => invoke("show_item", { path })),
@@ -192,14 +199,15 @@ const PANELS = {
     const make = button("row", "Create folder", () => next("create"), svg("folder"), el("span", "", "Create folder"));
     if (inside) return [add, sub, make];
     const size = label(el("input"), "Icon size"), out = el("output"), send = eased((v, keep) => option("icon_size", v, !!keep));
-    size.type = "range"; size.min = 56; size.max = 168; size.step = 4; size.value = cfg.desktop.icon_size;
-    const paint = () => { out.textContent = size.value; size.style.setProperty("--v", (size.value - 56) / 112); };
+    size.type = "range"; [size.min, size.max, size.step] = ICON_RANGE; size.value = cfg.desktop.icon_size;
+    const paint = () => { out.textContent = size.value; size.style.setProperty("--v", (size.value - size.min) / (size.max - size.min)); };
     size.oninput = () => { paint(); send(+size.value, false); };
     size.onchange = () => send(+size.value, true);
     paint();
     return [
       make, add, sub,
-      el("h3", "", "Icon size"),
+      button("row", "Add a widget", () => next("widgets"), svg("grid"), el("span", "", "Add a widget")),
+      el("h3", "", "Size of every icon"),
       el("div", "vol", size, out),
       el("h3", "", "Theme color"),
       colors(cfg.accent, (c, keep) => option("accent", c, !!keep)),
@@ -209,15 +217,26 @@ const PANELS = {
       row("sort", "Tidy up", () => invoke("tidy")),
     ];
   },
+  // Small things that work right on the desktop.
+  widgets: () => [
+    el("header", "slim", svg("grid"), el("h2", "", "Add a widget")),
+    el("div", "tiles three", ...Object.entries(WIDGETS).map(([k, w]) => tile(w.icon, w.name, () => { invoke("widget_add", { kind: k }); sound("make"); }))),
+    el("p", "say note", "Drag it anywhere. Right-click it for its size and color."),
+  ],
+  // A widget you can type in, opened right over it.
+  async edit(p) {
+    const it = await invoke("item_info", { path: p.id });
+    return it && editWidget(it);
+  },
   // Create folder: name, size and color, with the tile changing as you choose.
   create(p) {
-    const it = { path: "", name: "New folder", kind: "folder", size: "m", color: null, custom: false, icon: "" };
+    const it = { path: "", name: "New folder", kind: "folder", size: "m", color: null, custom: false, icon: "", fit: null };
     const face = newTile(it), say = el("p", "say"), name = label(el("input", "rename"), "Folder name");
     say.hidden = true;
     name.type = "text"; name.placeholder = "Folder name"; name.maxLength = 80; name.spellcheck = false;
     const make = async () => {
       if (!name.value.trim()) { say.textContent = "Give it a name first."; say.hidden = false; name.focus(); return refit(); }
-      try { await invoke("tile_create", { parent: p.id, name: name.value, size: it.size, color: it.color, icon: it.pic }); sound("make"); shut(); }
+      try { await invoke("tile_create", { parent: p.id, name: name.value, size: it.size, color: it.color, icon: it.pic, fit: it.fit }); sound("make"); shut(); }
       catch (e) { say.textContent = e; say.hidden = false; refit(); }
     };
     name.onkeydown = e => { if (e.key === "Enter") make(); };
@@ -237,11 +256,12 @@ const PANELS = {
       pic();
       refit();
     }, svg("image"), text);
-    const pic = () => { text.textContent = it.pic ? "Change picture" : "Add a picture"; add.setAttribute("aria-label", text.textContent); off.hidden = !it.pic; };
+    const how = choice(FITS, fitOf(it), v => { it.fit = v; dressTile(face, it); });
+    const pic = () => { text.textContent = it.pic ? "Change picture" : "Add a picture"; add.setAttribute("aria-label", text.textContent); off.hidden = how.hidden = !it.pic; };
     pic();
     return [
       el("div", "preview", face),
-      name, say, el("div", "picrow", add, off),
+      name, say, el("div", "picrow", add, off), how,
       el("h3", "", "Size"),
       choice(SIZES, "m", v => { it.size = v; dressTile(face, it); }),
       el("h3", "", "Color"),
@@ -398,7 +418,27 @@ function paintGlass() {
   }
   g.putImageData(img, 0, 0);
 }
+/** Right-click on a widget. */
+function widgetMenu(it, path) {
+  const look = (what, value) => invoke("set_look", { path, what, value });
+  const w = WIDGETS[it.widget] || { icon: "grid", name: it.name };
+  const full = ["notes", "todo"].includes(it.widget) && JSON.stringify(it.data || {}).length > 12;
+  const del = button("row", "Remove", () => {
+    if (full && !del.classList.contains("sure")) { del.classList.add("sure"); $("span", del).textContent = "Remove it and what's in it?"; return; }
+    shut();
+    sound("gone");
+    invoke("delete_item", { path });
+  }, svg("x"), el("span", "", "Remove"));
+  return [
+    el("header", "slim", svg(w.icon), el("h2", "", w.name)),
+    w.edit && button("row", "Open", () => invoke("open_panel", { kind: "edit", id: path, x: 0 }), svg("pen"), el("span", "", it.widget === "calc" ? "Use the keyboard" : "Edit")),
+    el("h3", "", "Size"), choice(SIZES, it.size, v => look("size", v)),
+    el("h3", "", "Color"), colors(it.color, c => look("color", c)),
+    el("div", "gap"), del,
+  ];
+}
 async function openPanel(p) {
+  lastWords?.();
   turn = p.turn;
   focusNext = null;
   panelVitals = trayGrid = updateView = null;
@@ -411,7 +451,7 @@ async function openPanel(p) {
     view.onmousedown = e => { if (e.target === view) shut(); };
   }
   document.documentElement.classList.remove("in", "leave");
-  document.documentElement.classList.toggle("up", !p.below);
+  for (const e of ["bottom", "left", "right"]) document.documentElement.classList.toggle("from-" + e, p.from === e);
   const inner = $(".inner");
   inner.style.maxHeight = p.max + "px";
   inner.replaceChildren(...kids.filter(Boolean));
@@ -432,7 +472,7 @@ VIEWS.panel = { draw() {}, vitals() { panelVitals?.(); } };
 if (kind === "panel") {
   me.listen("ring", e => glassTo(e.payload));
   me.listen("panel", e => openPanel(e.payload));
-  me.listen("leave", () => { sound("close"); document.documentElement.classList.remove("in"); document.documentElement.classList.add("leave"); });
+  me.listen("leave", () => { lastWords?.(); sound("close"); document.documentElement.classList.remove("in"); document.documentElement.classList.add("leave"); });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("tray", async () => { if (trayGrid && document.documentElement.classList.contains("in")) { const l = await invoke("tray_icons"); if (trayGrid) trayIcons(l); } });
   addEventListener("keydown", e => { if (e.key === "Escape") shut(); });

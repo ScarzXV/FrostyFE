@@ -237,13 +237,14 @@ async fn set_mute(mute: bool) {
     vitals::send(vitals::Msg::Poll);
 }
 #[tauri::command]
-async fn tray_state() -> Value {
+async fn tray_state(app: AppHandle) -> Value {
     let (wifi, bt) = vitals::radios();
-    json!({ "wifi": wifi, "bluetooth": bt, "battery": system::battery(), "icons": tray::view() })
+    json!({ "wifi": wifi, "bluetooth": bt, "battery": system::battery(), "icons": tray_icons(app).await })
 }
 #[tauri::command]
-async fn tray_icons() -> Vec<tray::View> {
-    tray::view()
+async fn tray_icons(app: AppHandle) -> Vec<tray::View> {
+    let on = app.state::<Shared>().lock().unwrap().config.tray_icons;
+    if on { tray::view() } else { vec![] }
 }
 #[tauri::command]
 async fn tray_click(id: String, button: String) {
@@ -287,11 +288,11 @@ async fn close_stage(app: AppHandle) {
     stage::close(&app)
 }
 #[tauri::command]
-async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64) {
+async fn open_panel(app: AppHandle, window: WebviewWindow, kind: String, id: Option<String>, x: f64, y: Option<f64>) {
     if kind == "desk" && window.label().starts_with("home") {
         return stage::desk_menu(&app, window.label());
     }
-    stage::open_panel(&app, window.label(), &kind, id, x)
+    stage::open_panel(&app, window.label(), &kind, id, x, y)
 }
 #[tauri::command]
 async fn measure_panel(app: AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
@@ -362,8 +363,9 @@ fn size(s: &str) -> desktop::Size {
     }
 }
 #[tauri::command]
-async fn tile_create(app: AppHandle, parent: String, name: String, size: String, color: Option<String>, icon: Option<String>) -> Result<(), String> {
-    desktop::create(&app, &parent, &name, self::size(&size), color.as_deref().and_then(desktop::color), icon)
+async fn tile_create(app: AppHandle, parent: String, name: String, size: String, color: Option<String>, icon: Option<String>, fit: Option<String>) -> Result<(), String> {
+    let look = desktop::Look { color: color.as_deref().and_then(desktop::color), icon, size: self::size(&size), fit: fit.as_deref().and_then(options::fit) };
+    desktop::create(&app, &parent, &name, look)
 }
 /// A picture for a folder that's still being made.
 #[tauri::command]
@@ -395,10 +397,26 @@ async fn set_look(app: AppHandle, path: String, what: String, value: Option<Stri
     desktop::set_look(&app, &path, |l| match what.as_str() {
         "color" => l.color = value.as_deref().and_then(desktop::color),
         "size" => l.size = size(value.as_deref().unwrap_or("m")),
+        "fit" => l.fit = value.as_deref().and_then(options::fit),
         "icon" => l.icon = None,
         _ => {}
     })
 }
+/// Every tile back to one size and one picture style: the ones in Settings.
+#[tauri::command]
+async fn tile_match(app: AppHandle) {
+    desktop::match_all(&app)
+}
+#[tauri::command]
+async fn widget_add(app: AppHandle, kind: String) -> Result<(), String> {
+    desktop::add_widget(&app, &kind)
+}
+/// What you wrote in a note, ticked off a list, or set a timer to.
+#[tauri::command]
+async fn widget_save(app: AppHandle, id: String, data: Value) -> Result<(), String> {
+    desktop::save_widget(&app, &id, data)
+}
+
 /// A setting changed from a menu or the Settings page. Shows at once; saved when `keep`.
 #[tauri::command]
 async fn set_option(app: AppHandle, name: String, value: Value, keep: bool) -> Result<(), String> {
@@ -429,6 +447,9 @@ fn change(app: &AppHandle, keep: bool, f: impl FnOnce(&mut config::Config, &mut 
         (s.look(), after, s.config.clone())
     };
     let _ = app.emit("config", look);
+    if cfg.tray_icons {
+        tray::start(app);
+    }
     if after.relayout && keep {
         if let Some(t) = engine::TX.get() {
             let _ = t.send(engine::Msg::Relayout);
@@ -552,7 +573,7 @@ fn main() {
             reveal, end_task, cleanup_plan, cleanup_run, cleanup_end, media, set_volume, set_mute, tray_state, tray_icons, tray_click, set_radio, power,
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
-            pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, update_state, update_now
+            pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, tile_match, widget_add, widget_save, update_state, update_now
         ])
         .setup(move |app| {
             let (tx, rx) = std::sync::mpsc::channel();

@@ -53,6 +53,10 @@ const PATHS = {
   check: "M5 12.5l4.500 4.500L19 7.500",
   up: "M12 19V5M6 11l6-6 6 6",
   sort: "M4 6h16M4 12h10M4 18h5",
+  back: "M9 6h11v12H9l-6-6zM12.500 9.500l5 5M17.500 9.500l-5 5",
+  calc: "M6 3h12v18H6zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01",
+  timer: "M12 6a7.500 7.500 0 1 0 0 15 7.500 7.500 0 0 0 0-15M12 10v4l2.500 1.500M10 2.500h4",
+  clock: "M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17M12 7.500V12l3 2",
   tap: "M9 11V5.5a1.5 1.5 0 0 1 3 0V11l5 1.5c1 .3 1.6 1.2 1.4 2.3L17.500 20H10l-4-5.500c-.7-1.200.8-2.400 1.800-1.500L9 14",
   tag: "M4 4h8l8 8-8 8-8-8zM8 7.500a.5.5 0 1 0 0 1 .5.5 0 0 0 0-1",
   drive: "M4 13h16v6H4zM4 13l2.500-7h11L20 13M16.500 16h.5",
@@ -107,6 +111,14 @@ const netName = n => (n.kind === "none" ? "Offline" : n.name || (n.kind === "wif
 
 const act = name => invoke("action", { name });
 const midX = e => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; };
+const isSide = edge => edge === "left" || edge === "right";
+/** The middle of a button along its bar or dock, whichever way that runs. */
+const midOf = (e, edge) => { const r = e.getBoundingClientRect(); return isSide(edge) ? r.top + r.height / 2 : r.left + r.width / 2; };
+/** Tells the styles which side of the screen something is on. */
+function setEdge(e, edge) {
+  for (const x of ["top", "bottom", "left", "right"]) e.classList.toggle("at-" + x, x === edge);
+  e.classList.toggle("side", isSide(edge));
+}
 const label = (e, text) => { e.setAttribute("aria-label", text); return e; };
 function button(cls, name, fn, ...kids) {
   const b = label(el("button", cls, ...kids), name);
@@ -122,7 +134,7 @@ function bytes(n) {
 
 /** App icon that fades in when ready; the first letter holds its place until then. */
 const iconCache = new Map();
-function appIcon(id, name) {
+function appIcon(id, name, trimmed) {
   if (!iconCache.has(id)) {
     if (iconCache.size > 1500) iconCache.clear();
     iconCache.set(id, invoke("icon", { id }));
@@ -132,9 +144,28 @@ function appIcon(id, name) {
     if (!src) return;
     const i = el("img", "ico");
     i.src = src; i.alt = ""; i.draggable = false;
+    if (trimmed) trim(i, id);
     slot.replaceWith(i);
   });
   return slot;
+}
+
+/** Many pictures come with an empty see-through margin. Leaving it out lets the picture itself
+ *  reach the edges, which is the point of filling the button. */
+const margins = new Map();
+async function trim(img, id) {
+  if (!margins.has(id)) margins.set(id, img.decode().then(() => {
+    const n = 64, c = el("canvas"), g = c.getContext("2d", { willReadFrequently: true });
+    c.width = c.height = n;
+    g.drawImage(img, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data;
+    let l = n, t = n, r = -1, b = -1;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (d[(y * n + x) * 4 + 3] > 20) { l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+    if (r - l < 4 || b - t < 4) return ""; // next to nothing in it
+    const cut = [t, n - 1 - r, n - 1 - b, l];
+    return cut.some(v => v > 1) ? `inset(${cut.map(v => (v / n * 100).toFixed(1) + "%").join(" ")})` : "";
+  }).catch(() => ""));
+  img.style.objectViewBox = await margins.get(id);
 }
 
 // ---------- theme ----------
@@ -146,9 +177,16 @@ function applyLook() {
     "panel-tint": p.tint, "panel-radius": p.radius + "px", "panel-shadow": p.shadow,
     gap: theme.gap + "px", margin: theme.margin + "px", "stage-dim": theme.stage_dim,
     bg: theme.background.color, fast: 160 / m + "ms", slow: 760 / m + "ms",
+    k: (1 / m).toFixed(3), // every other animation's length is multiplied by this
+    haze: Math.min(1, g.blur / 26), // under 26, menus turn from frosted to clear glass
+    sheen: `inset 0 1px 1px -.5px ${g.edge}, inset 0 18px 22px -19px ${g.edge}`,
+    bar: cfg.bar.height + "px", bk: (cfg.bar.height / 56).toFixed(3),
   };
   setStill();
   document.documentElement.classList.toggle("noblur", !hasBlur);
+  setEdge(document.documentElement, kind === "dock" ? cfg.dock.edge : cfg.bar.edge);
+  // Only the bar and dock turn on their side; the rest just keep clear of the bar.
+  if (kind !== "dock" && kind !== "bar") document.documentElement.classList.remove("side");
   for (const k in vars) document.documentElement.style.setProperty("--" + k, vars[k]);
 }
 
@@ -157,10 +195,15 @@ const time = secs => new Date().toLocaleTimeString([], {
   hour: "numeric", minute: "2-digit", second: secs ? "2-digit" : undefined, hour12: !cfg.clock_24h,
 });
 function tick() {
-  for (const e of document.querySelectorAll("[data-time]")) e.textContent = time(e.dataset.time === "s");
+  for (const e of document.querySelectorAll("[data-time]")) {
+    const how = e.dataset.time, t = time(how === "s" || how === "tall-s");
+    // On a bar down the side: one short piece per line.
+    e.textContent = how.startsWith("tall") ? t.replace(/^(\d+:\d+):(\d+)/, "$1\n$2").replace(/\s+(?=\D)/, how === "tall" ? "\n" : " ") : t;
+  }
   for (const e of document.querySelectorAll("[data-date]"))
     e.textContent = new Date().toLocaleDateString([], e.dataset.date === "long"
-      ? { weekday: "long", month: "long", day: "numeric" } : { weekday: "short", month: "short", day: "numeric" });
+      ? { weekday: "long", month: "long", day: "numeric" } : { weekday: "short", month: "short", day: "numeric" }).replace(/, /, e.dataset.date === "tall" ? "\n" : ", ");
+  if (kind === "home") tickWidgets();
 }
 (function loop() {
   setTimeout(() => { if (cfg) tick(); loop(); }, 1000 - Date.now() % 1000);
@@ -220,18 +263,23 @@ function folderArt() {
   }
   return s;
 }
+/** How a tile's picture sits: its own choice, or the one in Settings. Real files on the Files
+ *  page keep Windows' look unless you change them. */
+function fitOf(it) {
+  if (it.fit) return it.fit;
+  return !it.path || isOurs(it.path) || it.custom ? cfg.desktop.fit || "fill" : it.thumb ? "fill" : "inset";
+}
 /** Fills in or updates a tile: a face with its picture, and its name. */
 function dressTile(t, it) {
   const face = t.firstChild, sig = [it.icon, it.kind, it.name].join();
   if (t.sig !== sig) {
     t.sig = sig;
-    face.replaceChildren(it.kind === "folder" && !it.custom ? folderArt() : appIcon(it.icon, it.name));
+    face.replaceChildren(it.kind === "folder" && !it.custom ? folderArt() : appIcon(it.icon, it.name, true));
     t.lastChild.textContent = it.name;
     t.setAttribute("aria-label", it.name);
   }
   t.item = it;
-  t.classList.toggle("thumb", it.thumb && !it.custom);
-  t.classList.toggle("custom", it.custom);
+  t.dataset.fit = fitOf(it);
   t.classList.toggle("tinted", !!it.color);
   t.classList.toggle("large", it.size === "l");
   t.classList.toggle("small", it.size === "s");

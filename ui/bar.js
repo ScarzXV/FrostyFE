@@ -17,9 +17,14 @@ function meter(icon, name, get) {
   });
   return e;
 }
+/** Date and time, stacked when the bar runs down the side. */
+const clockParts = () => {
+  const tall = isSide(cfg.bar.edge), s = cfg.clock_seconds;
+  return [cfg.clock_date && timeEl("span", "dim wide", "date", tall ? "tall" : "short"), timeEl("span", "", "time", tall ? (s ? "tall-s" : "tall") : s ? "s" : "m")];
+};
 const MODULES = {
   menu() {
-    const b = button("box glass mark", "Frosty menu", e => invoke("open_panel", { kind: "menu", id: null, x: midX(e.currentTarget) }), svg("frost"));
+    const b = button("box glass mark", "Frosty menu", e => invoke("open_panel", { kind: "menu", id: null, x: midOf(e.currentTarget, cfg.bar.edge) }), svg("frost"));
     // A dot while an update is waiting.
     showUpdate = s => { b.classList.toggle("news", s?.step === "ready"); b.title = s?.step === "ready" ? "An update is ready" : ""; };
     invoke("update_state").then(showUpdate).catch(() => {});
@@ -55,16 +60,19 @@ const MODULES = {
       meter("cpu", "CPU", v => v.cpu), meter("ram", "Memory", v => v.ram), meter("gpu", "Graphics", v => v.gpu), net);
     return el("div", "box glass vitals", stats, el("i", "dot"), el("div", "media", back, play, skip, song), vol);
   },
-  clock: () => button("box glass clock", "Clock", e => invoke("open_panel", { kind: "tray", id: null, x: midX(e.currentTarget) }),
-    cfg.clock_date && timeEl("span", "dim wide", "date", "short"), timeEl("span", "", "time", cfg.clock_seconds ? "s" : "m")),
-  tray: () => button("box glass", "Dock menu", e => invoke("open_panel", { kind: "tray", id: null, x: midX(e.currentTarget) }), svg("tray")),
+  clock: () => button("box glass clock", "Clock", e => invoke("open_panel", { kind: "tray", id: null, x: midOf(e.currentTarget, cfg.bar.edge) }),
+    ...clockParts()),
+  tray: () => button("box glass", "Dock menu", e => invoke("open_panel", { kind: "tray", id: null, x: midOf(e.currentTarget, cfg.bar.edge) }), svg("tray")),
 };
 let barOut = false;
 /** While the bar is away nobody sees it, so it only catches up when it comes back. */
 const drawParts = () => { if (barOut) barParts.forEach(f => f()); };
 let boxesWere = "";
 function tellBoxes() {
-  const b = [...view.querySelectorAll(".box")].map(e => [e.offsetLeft, e.offsetLeft + e.offsetWidth]).filter(x => x[1] > x[0]);
+  // Where they end up, not where they are mid-slide.
+  const side = isSide(cfg.bar.edge), o = view.getBoundingClientRect();
+  const b = [...view.querySelectorAll(".box")].map(e => { const r = e.getBoundingClientRect(); return side ? [r.top - o.top, r.bottom - o.top] : [r.left - o.left, r.right - o.left]; })
+    .map(x => x.map(Math.round)).filter(x => x[1] > x[0]);
   if (b.join() !== boxesWere) { boxesWere = b.join(); invoke("bar_boxes", { boxes: b }); }
 }
 function barShow(on) {
@@ -90,13 +98,14 @@ VIEWS.bar = {
   apps: drawParts,
   vitals: drawParts,
 };
-/** The glass boxes stop short of the screen edge, but a mouse thrown to the top lands above
- *  them. So a click anywhere in the strip goes to the button it lines up with. */
+/** The glass boxes stop short of the screen edge, but a mouse thrown there lands beyond them.
+ *  So a click anywhere in the strip goes to the button it lines up with. */
 function nearest(e) {
   if (e.target.closest("button, input")) return;
-  const hit = [...view.querySelectorAll("button:not(:disabled)")].map(b => [b, b.getBoundingClientRect()])
-    .filter(([, r]) => r.width && e.clientX >= r.left - 5 && e.clientX <= r.right + 5)
-    .sort((a, b) => a[1].width - b[1].width)[0];
+  const side = isSide(cfg.bar.edge), at = side ? e.clientY : e.clientX;
+  const hit = [...view.querySelectorAll("button:not(:disabled)")].map(b => { const r = b.getBoundingClientRect(); return side ? [b, r.top, r.bottom] : [b, r.left, r.right]; })
+    .filter(([, a, z]) => z > a && at >= a - 5 && at <= z + 5)
+    .sort((a, b) => a[2] - a[1] - (b[2] - b[1]))[0];
   hit?.[0].click();
 }
 if (kind === "bar") view.addEventListener("click", nearest);

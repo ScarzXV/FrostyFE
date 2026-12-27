@@ -1,9 +1,9 @@
 "use strict";
 // Floating icons. Each one is a small set of springs, run only while the dock is out.
-const dock = { apps: new Map(), order: [], shown: false, mouse: null, over: null, tipW: 0, raf: 0, size: 50, since: 0 };
+const dock = { apps: new Map(), order: [], shown: false, mouse: null, on: false, tipW: 0, raf: 0, size: 50, since: 0 };
 const GAP = 14;
 function dockFit() {
-  const n = Math.max(dock.order.length, 1), room = (geom ? geom.w : 1920) - 80;
+  const n = Math.max(dock.order.length, 1), room = (geom ? (isSide(cfg.dock.edge) ? geom.h : geom.w) : 1000) - 80;
   dock.size = Math.max(16, Math.min(cfg.dock.icon_size, Math.floor(room / n - GAP)));
   document.documentElement.style.setProperty("--icon", dock.size + "px");
   const grow = dock.size * (cfg.dock.magnify - 1);
@@ -12,15 +12,13 @@ function dockFit() {
 function dockItem(it) {
   const pip = el("i", "pip"), pic = el("span", "pic", appIcon(it.id, it.name)), b = label(el("button", "app", pic, pip), it.name);
   const a = { b, pic, pip, it, s: 1, near: 0, mid: 0, tilt: 0, rise: 0, hop: 0, vy: 0 };
-  const panel = () => invoke("open_panel", { kind: "app", id: it.id, x: midX(b) });
+  const panel = () => invoke("open_panel", { kind: "app", id: it.id, x: midOf(b, cfg.dock.edge) });
   b.onclick = () => {
     if (!a.it.windows.length) a.vy = -9; // hops while the app starts
     a.it.windows.length > 1 ? panel() : invoke("click_app", { id: it.id });
   };
   b.onauxclick = e => { if (e.button === 1) invoke("launch_app", { id: it.id }); };
   b.oncontextmenu = panel;
-  b.onpointerenter = () => { dock.over = a; };
-  b.onpointerleave = () => { if (dock.over === a) dock.over = null; };
   return a;
 }
 function drawDock() {
@@ -47,25 +45,41 @@ function drawDock() {
   wake();
 }
 function wake() { if (!dock.raf) dock.raf = requestAnimationFrame(frame); }
+/** Which way is out of the screen for each side, and how far a step gets in this much time. */
+const OUT = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] };
+const easing = (k, f) => 1 - Math.pow(1 - k, f);
+/** Moves one dock icon's springs along. Shared with the test desktop in Settings. */
+function spring(a, i, { size, grow, dist, out, f, still, hopping = true }) {
+  a.near = Math.exp(-dist * dist);
+  const s = 1 + (grow - 1) * a.near;
+  a.s += (s - a.s) * (still ? 1 : easing(.2, f));
+  a.rise += ((out ? 1 : 0) - a.rise) * (still ? 1 : easing(out ? .2 : .3, f));
+  a.tilt += ((a.near > .5 && !still ? Math.max(-1, Math.min(1, dist * 1.6)) * 9 : 0) - a.tilt) * (still ? 1 : easing(.18, f));
+  if (still || !hopping) a.vy = a.hop = 0;
+  else { a.vy = (a.vy - a.hop * .16 * f) * Math.pow(.82, f); a.hop += a.vy * f; }
+}
+/** Puts an icon where its springs say, along whichever side the dock is on. */
+function settle(a, i, at, { size, base, edge, now, still }) {
+  const [ox, oy] = OUT[edge], bob = still ? 0 : Math.sin(now / 620 + i * .8) * (1.6 + a.near * 1.6);
+  const v = (1 - a.rise) * (size + 40) - (a.s - 1) * size * .32 + bob + a.hop, along = (at - base / 2).toFixed(2);
+  a.b.style.transform = ox ? `translate3d(0, ${along}px, 0)` : `translate3d(${along}px, 0, 0)`;
+  a.b.style.opacity = Math.min(1, a.rise * 1.6).toFixed(2);
+  a.pic.style.transform = `translate3d(${(ox * v).toFixed(2)}px, ${(oy * v).toFixed(2)}px, 0) rotate(${a.tilt.toFixed(2)}deg) scale(${a.s.toFixed(3)})`;
+}
 /** Only moves, turns, scales and fades, which the graphics card does by itself. Nothing in
  *  here changes a size or asks the page to measure anything. */
 function frame(now) {
   dock.raf = 0;
-  const n = dock.order.length, base = dock.size + GAP, mid = innerWidth / 2, up = cfg.dock.edge === "top" ? -1 : 1;
-  const age = now - dock.since, still = calm.matches;
+  const edge = cfg.dock.edge, long = isSide(edge) ? innerHeight : innerWidth;
+  const n = dock.order.length, base = dock.size + GAP, mid = long / 2, still = calm.matches, pace = Math.max(theme.motion, .05);
+  const age = now - dock.since, f = Math.min(3, (now - (dock.last || now - 16)) / 16.7) * pace;
+  dock.last = now;
   let moving = false, total = 0;
   dock.order.forEach((a, i) => {
     const home = mid + (i - (n - 1) / 2) * base;
     // Icons near the mouse swell; the ones beside it follow in a smooth curve.
-    const d = dock.mouse == null ? 1e9 : (dock.mouse - home) / (base * 1.25);
-    a.near = Math.exp(-d * d);
-    const out = dock.shown && (still || age > Math.abs(i - (n - 1) / 2) * 16);
-    const s = 1 + (cfg.dock.magnify - 1) * a.near, k = still ? 1 : .2;
-    a.s += (s - a.s) * k;
-    a.rise += ((out ? 1 : 0) - a.rise) * (still ? 1 : dock.shown ? .2 : .3);
-    a.tilt += ((a.near > .5 && !still ? Math.max(-1, Math.min(1, d * 1.6)) * 9 : 0) - a.tilt) * (still ? 1 : .18);
-    a.vy = still ? 0 : (a.vy - a.hop * .16) * .82;
-    a.hop = still ? 0 : a.hop + a.vy;
+    const dist = dock.mouse == null ? 1e9 : (dock.mouse - home) / (base * 1.25);
+    spring(a, i, { size: dock.size, grow: cfg.dock.magnify, dist, out: dock.shown && (still || age > Math.abs(i - (n - 1) / 2) * 16 / pace), f, still });
     if (a.rise > .01 && !still) moving = true;
     total += dock.size * a.s + GAP;
   });
@@ -74,25 +88,22 @@ function frame(now) {
     const w = dock.size * a.s + GAP;
     a.mid = x + w / 2;
     x += w;
-    const bob = still ? 0 : Math.sin(now / 620 + i * .8) * (1.6 + a.near * 1.6);
-    const y = ((1 - a.rise) * (dock.size + 40) - (a.s - 1) * dock.size * .32 + bob + a.hop) * up;
-    a.b.style.transform = `translate3d(${(a.mid - base / 2).toFixed(2)}px, 0, 0)`;
-    a.b.style.opacity = Math.min(1, a.rise * 1.6).toFixed(2);
-    a.pic.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0) rotate(${a.tilt.toFixed(2)}deg) scale(${a.s.toFixed(3)})`;
-    if (a.near > .82 && dock.shown && dock.over === a) tip = a;
+    settle(a, i, a.mid, { size: dock.size, base, edge, now, still });
+    if (a.near > .82 && dock.shown && dock.on) tip = a;
   });
   const t = $("#tip");
   t.classList.toggle("on", !!tip);
   if (tip) {
     const name = tip.it.windows.length === 1 ? tip.it.windows[0].title : tip.it.name;
     if (t.textContent !== name) { t.textContent = name; dock.tipW = t.offsetWidth / 2 + 6; }
-    t.style.transform = `translate3d(${Math.max(dock.tipW, Math.min(innerWidth - dock.tipW, tip.mid)).toFixed(1)}px, 0, 0) translateX(-50%)`;
+    t.style.transform = isSide(edge) ? `translate3d(0, ${tip.mid.toFixed(1)}px, 0) translateY(-50%)`
+      : `translate3d(${Math.max(dock.tipW, Math.min(innerWidth - dock.tipW, tip.mid)).toFixed(1)}px, 0, 0) translateX(-50%)`;
   }
   // With animations paused there's nothing to do until the mouse moves again.
-  if (moving) wake();
+  if (moving) wake(); else dock.last = 0;
 }
 VIEWS.dock = {
-  draw() { document.documentElement.classList.toggle("top", cfg.dock.edge === "top"); dock.fitted = false; drawDock(); },
+  draw() { document.documentElement.style.setProperty("--reach", cfg.dock.icon_size * cfg.dock.magnify + 24 + "px"); dock.fitted = false; drawDock(); },
   apps: drawDock,
   geom() { dockFit(); },
 };
@@ -104,6 +115,20 @@ if (kind === "dock") {
     if (!e.payload) dock.mouse = null;
     if (cfg) wake();
   });
-  addEventListener("mousemove", e => { dock.mouse = e.clientX; if (cfg) wake(); });
-  document.documentElement.addEventListener("mouseleave", () => { dock.mouse = dock.over = null; if (cfg) wake(); });
+  /** On the icons, or out where their names show? */
+  const onIcons = e => { const d = { top: e.clientY, bottom: innerHeight - e.clientY, left: e.clientX, right: innerWidth - e.clientX }[cfg.dock.edge]; return d <= dock.size * cfg.dock.magnify + 24; };
+  addEventListener("mousemove", e => {
+    if (!cfg) return;
+    dock.on = onIcons(e);
+    dock.mouse = dock.on ? (isSide(cfg.dock.edge) ? e.clientY : e.clientX) : null;
+    wake();
+  });
+  document.documentElement.addEventListener("mouseleave", () => { dock.mouse = null; dock.on = false; if (cfg) wake(); });
+  // Swelling icons drift apart. Whatever is clicked between two goes to the nearer one.
+  for (const what of ["click", "auxclick", "contextmenu"]) addEventListener(what, e => {
+    if (!cfg || e.target.closest?.(".app") || !onIcons(e)) return;
+    const at = isSide(cfg.dock.edge) ? e.clientY : e.clientX;
+    const a = dock.order.reduce((m, x) => !m || Math.abs(x.mid - at) < Math.abs(m.mid - at) ? x : m, null);
+    if (a && Math.abs(a.mid - at) < (dock.size * a.s + GAP) / 2 + 3) a.b["on" + what]?.(e);
+  });
 }

@@ -4,7 +4,7 @@
 //!
 //! The Files page also browses real folders. There, and only there, a rename, delete or new
 //! folder that you ask for is done to the real file.
-use crate::{apps, config, config::Edge, monitors::Mon, screens, search, Shared};
+use crate::{apps, config, config::{Edge, Fit}, monitors::Mon, screens, search, Shared};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -22,6 +22,11 @@ use windows::Win32::UI::Shell::{Common::COMDLG_FILTERSPEC, *};
 
 /// Tile paths look like "frosty:18c3f2"; "frosty:" alone is the desktop itself.
 pub const OURS: &str = "frosty:";
+/// The Apps page: tiles you've put there yourself.
+pub const QUICK: &str = "frosty:apps";
+/// Tiles sit on a grid of half squares, so four small ones fit where a medium one goes.
+type Span = (i32, i32);
+type Cell = (f64, f64);
 
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -32,9 +37,12 @@ pub enum Size {
     L,
 }
 impl Size {
-    /// A large tile takes a two by two block.
     fn span(self) -> i32 {
-        if self == Size::L { 2 } else { 1 }
+        match self {
+            Size::S => 1,
+            Size::M => 2,
+            Size::L => 4,
+        }
     }
 }
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -44,6 +52,9 @@ pub struct Look {
     /// File name inside our icons folder.
     pub icon: Option<String>,
     pub size: Size,
+    /// How the picture sits. None follows the setting for all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<Fit>,
 }
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub struct Place {
@@ -59,7 +70,22 @@ pub enum Kind {
     App,
     /// A real file or folder somewhere on the PC.
     File,
+    /// Something small that works right on the desktop. `target` says which.
+    Widget,
 }
+/// Each widget: its id, name, and how big it wants to be at small, medium and large, in
+/// unscaled pixels. It gets however many grid squares that takes.
+pub const WIDGETS: [(&str, &str, [Cell; 3]); 7] = [
+    ("notes", "Notes", [(240.0, 190.0), (330.0, 290.0), (470.0, 430.0)]),
+    ("todo", "To-do list", [(240.0, 230.0), (310.0, 330.0), (400.0, 470.0)]),
+    ("calc", "Calculator", [(220.0, 290.0), (270.0, 360.0), (340.0, 450.0)]),
+    ("timer", "Timer", [(220.0, 180.0), (280.0, 230.0), (370.0, 300.0)]),
+    ("clock", "Clock", [(210.0, 110.0), (310.0, 160.0), (450.0, 230.0)]),
+    ("stats", "PC stats", [(230.0, 130.0), (310.0, 170.0), (420.0, 230.0)]),
+    ("music", "Now playing", [(250.0, 110.0), (340.0, 140.0), (450.0, 185.0)]),
+];
+/// The most a widget can remember. Plenty for notes, and keeps desktop.json quick to save.
+const WIDGET_ROOM: usize = 60_000;
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Tile {
     /// "frosty:..."
@@ -73,6 +99,21 @@ pub struct Tile {
     pub parent: String,
     #[serde(flatten)]
     pub look: Look,
+    /// What a widget remembers.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub data: Value,
+}
+impl Tile {
+    fn span(&self, cell: Cell) -> Span {
+        let n = self.look.size.span();
+        match WIDGETS.iter().find(|w| self.kind == Kind::Widget && w.0 == self.target) {
+            Some((_, _, px)) => {
+                let (w, h) = px[match self.look.size { Size::S => 0, Size::M => 1, Size::L => 2 }];
+                ((w / cell.0).ceil() as i32, (h / cell.1).ceil() as i32)
+            }
+            None => (n, n),
+        }
+    }
 }
 /// What desktop.json holds. Tiles are in the order they show inside folders.
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq, Debug)]
@@ -94,8 +135,12 @@ impl Book {
     fn inside<'a>(&'a self, parent: &'a str) -> impl Iterator<Item = &'a Tile> {
         self.tiles.iter().filter(move |t| t.parent == parent)
     }
-    fn size(&self, id: &str) -> Size {
-        self.tile(id).map(|t| t.look.size).unwrap_or_default()
+    fn span(&self, id: &str, cell: Cell) -> Span {
+        self.tile(id).map(|t| t.span(cell)).unwrap_or((2, 2))
+    }
+    /// Can this hold tiles?
+    fn holds(&self, id: &str) -> bool {
+        id == OURS || id == QUICK || self.tile(id).map(|t| t.kind) == Some(Kind::Folder)
     }
     /// Is `id` the folder `top`, or somewhere within it?
     fn within(&self, id: &str, top: &str) -> bool {
@@ -112,15 +157,15 @@ impl Book {
         true // a loop, which should never happen: treat as inside
     }
     pub fn add(&mut self, kind: Kind, name: &str, target: &str, parent: &str, look: Look) -> Option<String> {
-        if parent != OURS && self.tile(parent).map(|t| t.kind) != Some(Kind::Folder) {
+        if !self.holds(parent) {
             return None;
         }
-        // The same thing twice in one place helps nobody.
-        if kind != Kind::Folder && self.inside(parent).any(|t| t.kind == kind && t.target.eq_ignore_ascii_case(target)) {
+        // The same thing twice in one place helps nobody. Two notes are two different notes.
+        if !matches!(kind, Kind::Folder | Kind::Widget) && self.inside(parent).any(|t| t.kind == kind && t.target.eq_ignore_ascii_case(target)) {
             return None;
         }
         let id = self.fresh_id();
-        self.tiles.push(Tile { id: id.clone(), kind, name: tile_name(name)?, target: target.into(), parent: parent.into(), look });
+        self.tiles.push(Tile { id: id.clone(), kind, name: tile_name(name)?, target: target.into(), parent: parent.into(), look, data: Value::Null });
         Some(id)
     }
     fn fresh_id(&self) -> String {
@@ -138,8 +183,8 @@ impl Book {
         gone.len()
     }
     pub fn reparent(&mut self, id: &str, parent: &str) -> bool {
-        let folder = parent == OURS || self.tile(parent).map(|t| t.kind) == Some(Kind::Folder);
-        if !folder || self.within(parent, id) || self.tile(id).is_none_or(|t| t.parent == parent) {
+        let widget = self.tile(id).is_some_and(|t| t.kind == Kind::Widget); // only at home on the desktop
+        if widget || !self.holds(parent) || self.within(parent, id) || self.tile(id).is_none_or(|t| t.parent == parent) {
             return false;
         }
         self.places.remove(id);
@@ -210,13 +255,20 @@ fn icons() -> PathBuf {
     config::dir().join("icons")
 }
 fn load(p: &Path) -> Book {
-    let empty = || Book { version: 2, ..Default::default() };
+    let empty = || Book { version: 3, ..Default::default() };
     let Ok(t) = fs::read_to_string(p) else { return empty() };
     match serde_json::from_str::<Book>(t.trim_start_matches('\u{feff}')) {
         // 0.3 filled the desktop with your real files. Start empty, keep looks for Files.
         Ok(b) if b.version < 2 => {
             let _ = fs::copy(p, p.with_file_name("desktop.v1.json"));
             Book { looks: b.looks, ..empty() }
+        }
+        // Since 0.12 the grid is twice as fine.
+        Ok(mut b) if b.version < 3 => {
+            let _ = fs::copy(p, p.with_file_name("desktop.v2.json"));
+            b.version = 3;
+            b.places.values_mut().for_each(|p| (p.col, p.row) = (p.col * 2, p.row * 2));
+            b
         }
         Ok(b) => b,
         Err(e) => {
@@ -237,31 +289,48 @@ fn save(b: &Book, p: &Path) {
 
 // ---------- the grid ----------
 
+/// One grid square: half of what a medium tile and its name take up.
+fn cell(c: &config::Config) -> Cell {
+    ((c.desktop.icon_size + 34.0) / 2.0, (c.desktop.icon_size + if c.desktop.labels { 54.0 } else { 26.0 }) / 2.0)
+}
 pub fn grid(m: &Mon, c: &config::Config) -> Grid {
     let (w, h) = (m.w() as f64 / m.scale, m.h() as f64 / m.scale);
-    let (cell_w, cell_h) = (c.desktop.icon_size + 34.0, c.desktop.icon_size + if c.desktop.labels { 54.0 } else { 26.0 });
-    let (mut top, mut bottom) = (18.0, 18.0);
-    if c.bar.edge == Edge::Top { top += c.bar.height } else { bottom += c.bar.height }
-    let cols = (((w - 32.0) / cell_w) as i32).max(1);
-    let rows = (((h - top - bottom) / cell_h) as i32).max(1);
-    Grid { cols, rows, cell_w, cell_h, left: ((w - cols as f64 * cell_w) / 2.0).round(), top: top.round() }
+    let (cell_w, cell_h) = cell(c);
+    let (mut left, mut right, mut top, mut bottom) = (16.0, 16.0, 18.0, 18.0);
+    // Clear of the bar, even while it's hidden.
+    *match c.bar.edge {
+        Edge::Top => &mut top,
+        Edge::Bottom => &mut bottom,
+        Edge::Left => &mut left,
+        Edge::Right => &mut right,
+    } += c.bar.height;
+    // Whole medium tiles, so an even number of squares.
+    let cols = (((w - left - right) / cell_w / 2.0) as i32).max(1) * 2;
+    let rows = (((h - top - bottom) / cell_h / 2.0) as i32).max(1) * 2;
+    Grid { cols, rows, cell_w, cell_h, left: (left + (w - left - right - cols as f64 * cell_w) / 2.0).max(0.0).round(), top: top.round() }
 }
 
-fn cells(p: &Place, s: Size) -> Vec<(usize, i32, i32)> {
-    (0..s.span()).flat_map(|x| (0..s.span()).map(move |y| (p.mon, p.col + x, p.row + y))).collect()
+fn cells(p: &Place, s: Span) -> Vec<(usize, i32, i32)> {
+    (0..s.0).flat_map(|x| (0..s.1).map(move |y| (p.mon, p.col + x, p.row + y))).collect()
+}
+/// Only small tiles use the half steps. The rest keep to whole ones, so rows stay in line.
+fn stride(s: Span) -> i32 {
+    if s == (1, 1) { 1 } else { 2 }
 }
 
 /// Puts every tile on a grid. Saved places win, `first` before all; a tile whose place is
 /// taken or gone moves to the nearest gap; new tiles fill the main monitor column by
 /// column. Returns the places and how many didn't fit anywhere.
-pub fn arrange(ids: &[(String, Size)], saved: &BTreeMap<String, Place>, grids: &[(i32, i32)], main: usize, first: Option<&str>) -> (BTreeMap<String, Place>, usize) {
+pub fn arrange(ids: &[(String, Span)], saved: &BTreeMap<String, Place>, grids: &[(i32, i32)], main: usize, first: Option<&str>) -> (BTreeMap<String, Place>, usize) {
     let mut taken: HashSet<(usize, i32, i32)> = HashSet::new();
     let mut out = BTreeMap::new();
-    let fits = |p: &Place, s: Size, t: &HashSet<(usize, i32, i32)>| {
-        grids.get(p.mon).is_some_and(|g| p.col >= 0 && p.row >= 0 && p.col + s.span() <= g.0 && p.row + s.span() <= g.1)
+    let fits = |p: &Place, s: Span, t: &HashSet<(usize, i32, i32)>| {
+        grids.get(p.mon).is_some_and(|g| p.col >= 0 && p.row >= 0 && p.col + s.0 <= g.0 && p.row + s.1 <= g.1)
+            && p.col % stride(s) == 0
+            && p.row % stride(s) == 0
             && cells(p, s).iter().all(|c| !t.contains(c))
     };
-    let mut order: Vec<&(String, Size)> = ids.iter().collect();
+    let mut order: Vec<&(String, Span)> = ids.iter().collect();
     order.sort_by_key(|i| Some(i.0.as_str()) != first);
     for (id, s) in &order {
         if let Some(p) = saved.get(id).filter(|p| fits(p, *s, &taken)) {
@@ -334,7 +403,7 @@ pub fn list(dir: &Path) -> std::io::Result<Vec<Entry>> {
 
 fn dress(e: &Entry, b: &Book) -> Value {
     let l = b.looks.get(&key(&e.path)).cloned().unwrap_or_default();
-    json!({ "path": e.path, "name": e.name, "kind": e.kind, "thumb": e.thumb, "color": l.color, "size": l.size,
+    json!({ "path": e.path, "name": e.name, "kind": e.kind, "thumb": e.thumb, "color": l.color, "size": l.size, "fit": l.fit,
             "custom": l.icon.is_some(), "icon": format!("fs:{}|{}", e.path, l.icon.unwrap_or_default()) })
 }
 
@@ -343,12 +412,16 @@ fn show(t: &Tile, b: &Book) -> Value {
     let real = Path::new(&t.target);
     let dir = t.kind == Kind::File && real.is_dir();
     let ext = real.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if t.kind == Kind::Widget {
+        return json!({ "path": t.id, "name": t.name, "kind": "widget", "type": "widget", "widget": t.target, "data": t.data,
+                       "color": t.look.color, "size": t.look.size, "custom": false, "icon": "" });
+    }
     json!({ "path": t.id, "name": t.name, "kind": if t.kind == Kind::Folder || dir { "folder" } else { "file" }, "type": t.kind,
             "open": if dir { t.target.clone() } else { String::new() },
             "missing": t.kind == Kind::File && !real.exists(),
             "count": if t.kind == Kind::Folder { b.inside(&t.id).count() } else { 0 },
             "thumb": t.kind == Kind::File && !dir && PICTURES.contains(&ext.as_str()),
-            "color": t.look.color, "size": t.look.size, "custom": t.look.icon.is_some(),
+            "color": t.look.color, "size": t.look.size, "fit": t.look.fit, "custom": t.look.icon.is_some(),
             "icon": format!("fs:{}|{}", t.id, t.look.icon.clone().unwrap_or_default()) })
 }
 
@@ -365,6 +438,7 @@ pub fn view(app: &AppHandle, i: usize) -> Value {
                 let mut v = show(t, &d.book);
                 v["col"] = p.col.into();
                 v["row"] = p.row.into();
+                (v["w"], v["h"]) = { let s = t.span((g.cell_w, g.cell_h)); (s.0.into(), s.1.into()) };
                 Some(v)
             })
             .collect();
@@ -386,7 +460,17 @@ fn layout(app: &AppHandle, cfg: &config::Config, first: Option<&str>) {
     // Windows puts the main monitor's corner at 0,0.
     let main = mons.iter().position(|m| m.rect.left == 0 && m.rect.top == 0).unwrap_or(0);
     with(|d| {
-        let ids: Vec<(String, Size)> = if cfg.desktop.show { d.book.inside(OURS).map(|t| (t.id.clone(), t.look.size)).collect() } else { vec![] };
+        let most = (grids.iter().map(|g| g.0).max().unwrap_or(2), grids.iter().map(|g| g.1).max().unwrap_or(2));
+        // Hiding your tiles leaves the widgets.
+        let ids: Vec<(String, Span)> = d
+            .book
+            .inside(OURS)
+            .filter(|t| cfg.desktop.show || t.kind == Kind::Widget)
+            .map(|t| (t.id.clone(), t.span(cell(cfg))))
+            .map(|(id, s)| (id, (s.0.min(most.0), s.1.min(most.1))))
+            .collect();
+        let live = d.book.inside(OURS).any(|t| t.kind == Kind::Widget && matches!(t.target.as_str(), "stats" | "music"));
+        crate::vitals::HOME.store(live, Relaxed);
         let (placed, extra) = arrange(&ids, &d.book.places, &grids, main, first);
         for (k, p) in &placed {
             // Remember new tiles, and ones that made room for a drop. A tile that only moved
@@ -435,8 +519,8 @@ fn clicked_place(cfg: &config::Config) -> Option<Place> {
     let at = |v: f64, start: f64, cell: f64, max: i32| (((v - start) / cell).floor() as i32).clamp(0, max - 1);
     Some(Place {
         mon,
-        col: at((p.x - m.rect.left) as f64 / m.scale, g.left, g.cell_w, g.cols),
-        row: at((p.y - m.rect.top) as f64 / m.scale, g.top, g.cell_h, g.rows),
+        col: at((p.x - m.rect.left) as f64 / m.scale, g.left, g.cell_w * 2.0, g.cols / 2) * 2,
+        row: at((p.y - m.rect.top) as f64 / m.scale, g.top, g.cell_h * 2.0, g.rows / 2) * 2,
     })
 }
 /// Adds tiles, each one landing at or beside the last right-click if it's for the desktop.
@@ -457,12 +541,27 @@ fn add_all(app: &AppHandle, parent: &str, new: Vec<(Kind, String, String, Look)>
     crate::log!("desktop", "added {n} of {} to {}", new.len(), if parent == OURS { "the desktop" } else { "a folder" });
     n
 }
-pub fn create(app: &AppHandle, parent: &str, name: &str, size: Size, tint: Option<String>, icon: Option<String>) -> Result<(), String> {
+pub fn create(app: &AppHandle, parent: &str, name: &str, mut look: Look) -> Result<(), String> {
     let name = tile_name(name).ok_or("It needs a name.")?;
     // Only the name of a picture Frosty saved a moment ago.
-    let icon = icon.filter(|i| !i.contains(['/', '\\', ':']) && icons().join(i).is_file());
-    let look = Look { color: tint, size, icon };
+    look.icon = look.icon.filter(|i| !i.contains(['/', '\\', ':']) && icons().join(i).is_file());
     if add_all(app, parent, vec![(Kind::Folder, name, String::new(), look)]) == 1 { Ok(()) } else { Err("That folder isn't there any more.".into()) }
+}
+pub fn add_widget(app: &AppHandle, kind: &str) -> Result<(), String> {
+    let (id, name, _) = WIDGETS.iter().find(|w| w.0 == kind).ok_or("There's no widget like that.")?;
+    add_all(app, OURS, vec![(Kind::Widget, name.to_string(), id.to_string(), Look::default())]);
+    Ok(())
+}
+pub fn save_widget(app: &AppHandle, id: &str, data: Value) -> Result<(), String> {
+    if data.to_string().len() > WIDGET_ROOM {
+        return Err("That's as much as one note can hold.".into());
+    }
+    change(app, None, |b| b.tile_mut(id).filter(|t| t.kind == Kind::Widget).map(|t| t.data = data)).ok_or("That widget isn't there any more.".into())
+}
+/// Clears every tile's own size and picture style, so they all follow Settings.
+pub fn match_all(app: &AppHandle) {
+    let _ = fs::copy(file(), file().with_file_name("desktop.before-match.json"));
+    change(app, None, |b| b.tiles.iter_mut().filter(|t| t.kind != Kind::Widget).for_each(|t| (t.look.size, t.look.fit) = (Size::M, None)));
 }
 pub fn add_apps(app: &AppHandle, parent: &str, ids: &[String]) -> usize {
     let new = search::all_apps().into_iter().filter(|a| ids.contains(&a.id)).map(|a| (Kind::App, a.name, a.id, Look::default())).collect();
@@ -511,7 +610,7 @@ pub fn target(path: &str) -> Result<apps::Target, String> {
         allowed(path)?;
         return Ok(apps::Target::Path(path.into()));
     }
-    let t = with(|d| d.book.tile(path).cloned()).ok_or("That tile isn't there any more.")?;
+    let t = with(|d| d.book.tile(path).filter(|t| t.kind != Kind::Widget).cloned()).ok_or("That tile isn't there any more.")?;
     if t.kind == Kind::File && !Path::new(&t.target).exists() {
         return Err("It's been moved or deleted since you added it.".into());
     }
@@ -537,14 +636,23 @@ pub fn drag(app: &AppHandle, path: &str, dx: f64, dy: f64, drop_it: bool) {
     let (x, y) = ((c.x - m.rect.left) as f64 / m.scale, (c.y - m.rect.top) as f64 / m.scale);
     let k = path.to_string();
     let (cell, into, item) = with(|d| {
-        let size = d.book.size(&k);
-        let at = |v: f64, start: f64, cell: f64, max: i32| (((v - start) / cell).round() as i32).clamp(0, (max - size.span()).max(0));
-        let cell = Place { mon: i, col: at(x - dx, g.left, g.cell_w, g.cols), row: at(y - dy, g.top, g.cell_h, g.rows) };
+        let span = d.book.span(&k, (g.cell_w, g.cell_h));
+        let widget = d.book.tile(&k).is_some_and(|t| t.kind == Kind::Widget);
+        let step = stride(span);
+        let at = |v: f64, start: f64, cell: f64, max: i32, n: i32| {
+            (((v - start) / cell / step as f64).round() as i32 * step).clamp(0, (max - n).max(0) / step * step)
+        };
+        let cell = Place { mon: i, col: at(x - dx, g.left, g.cell_w, g.cols, span.0), row: at(y - dy, g.top, g.cell_h, g.rows, span.1) };
         // Over the middle of a Frosty folder means "put it in there".
         let into = d.book.inside(OURS).find(|t| {
-            t.kind == Kind::Folder && t.id != k && d.placed.get(&t.id).is_some_and(|p| p.mon == i && over(&g, p, t.look.size, cfg.desktop.icon_size, x, y))
+            !widget && t.kind == Kind::Folder && t.id != k && d.placed.get(&t.id).is_some_and(|p| p.mon == i && over(&g, p, t.look.size, cfg.desktop.icon_size, x, y))
         });
-        (cell, into.map(|t| t.id.clone()), d.book.tile(&k).map(|t| show(t, &d.book)))
+        let item = d.book.tile(&k).map(|t| {
+            let mut v = show(t, &d.book);
+            (v["w"], v["h"]) = (span.0.into(), span.1.into());
+            v
+        });
+        (cell, into.map(|t| t.id.clone()), item)
     });
     let Some(item) = item else { return };
     if !drop_it {
@@ -563,7 +671,7 @@ pub fn drag(app: &AppHandle, path: &str, dx: f64, dy: f64, drop_it: bool) {
         Some(t) => move_tile(app, path, &t),
         None => {
             let now = with(|d| d.placed.clone());
-            change(app, Some(&k), |b| put(b, &now, &k, cell));
+            change(app, Some(&k), |b| put(b, &now, &k, cell, (g.cell_w, g.cell_h)));
             crate::log!("desktop", "tile moved to monitor {i}, {},{}", cell.col, cell.row);
         }
     }
@@ -571,25 +679,32 @@ pub fn drag(app: &AppHandle, path: &str, dx: f64, dy: f64, drop_it: bool) {
 fn over(g: &Grid, p: &Place, s: Size, tile: f64, x: f64, y: f64) -> bool {
     let n = s.span() as f64;
     let (cx, top) = (g.left + (p.col as f64 + n / 2.0) * g.cell_w, g.top + p.row as f64 * g.cell_h + 8.0);
-    let side = tile + (n - 1.0) * g.cell_h;
+    let side = match s {
+        Size::S => tile * 0.5,
+        Size::M => tile,
+        Size::L => tile + 2.0 * g.cell_h,
+    };
     (x - cx).abs() < side * 0.38 && (y - top - side / 2.0).abs() < side * 0.38
 }
 /// Saves a tile's new place. Dropped on another tile of the same size, the two trade.
-pub fn put(b: &mut Book, now: &BTreeMap<String, Place>, k: &str, to: Place) {
-    let mine = cells(&to, b.size(k));
-    let hit: Vec<String> = now.iter().filter(|(o, p)| *o != k && cells(p, b.size(o)).iter().any(|c| mine.contains(c))).map(|(o, _)| o.clone()).collect();
+pub fn put(b: &mut Book, now: &BTreeMap<String, Place>, k: &str, to: Place, cell: Cell) {
+    let mine = cells(&to, b.span(k, cell));
+    let hit: Vec<String> = now.iter().filter(|(o, p)| *o != k && cells(p, b.span(o, cell)).iter().any(|c| mine.contains(c))).map(|(o, _)| o.clone()).collect();
     if let ([one], Some(from)) = (hit.as_slice(), now.get(k)) {
-        if b.size(one) == b.size(k) {
+        if b.span(one, cell) == b.span(k, cell) {
             b.places.insert(one.clone(), *from);
         }
     }
     b.places.insert(k.to_string(), to);
 }
 
-/// Sorts everything back into neat columns.
+/// Sorts tiles back into neat columns. Widgets stay where you put them.
 pub fn tidy(app: &AppHandle) {
     let _ = fs::copy(file(), file().with_file_name("desktop.before-tidy.json"));
-    change(app, None, |b| b.places.clear());
+    change(app, None, |b| {
+        let stay: HashSet<String> = b.tiles.iter().filter(|t| t.kind == Kind::Widget).map(|t| t.id.clone()).collect();
+        b.places.retain(|k, _| stay.contains(k));
+    });
 }
 
 // ---------- changing real files (Files page) ----------
@@ -858,7 +973,7 @@ pub fn icon(id: &str) -> Option<String> {
     let tile = with(|d| d.book.tile(path).cloned());
     if let Some(t) = tile.as_ref().filter(|t| t.kind == Kind::App) {
         let t = tile_target(t);
-        return search::shell(move || apps::picture(&t, 192, false)).flatten();
+        return search::shell(move || apps::picture(&t, 256, false)).flatten();
     }
     let real = tile.map(|t| t.target);
     let path = real.as_deref().unwrap_or(path);
@@ -866,7 +981,7 @@ pub fn icon(id: &str) -> Option<String> {
     let cloud = fs::symlink_metadata(path).map(|m| m.file_attributes() & (0x40_0000 | 0x1000) != 0).unwrap_or(false);
     let thumb = !cloud && PICTURES.contains(&ext.as_str());
     let t = apps::Target::Path(path.to_string());
-    search::shell(move || apps::picture(&t, 192, thumb)).flatten()
+    search::shell(move || apps::picture(&t, 256, thumb)).flatten()
 }
 
 pub fn info(path: &str) -> Option<Value> {
@@ -921,14 +1036,14 @@ pub fn browse(path: &str) -> Result<Value, String> {
         return with(|d| {
             let mut crumbs = vec![];
             let mut at = path.to_string();
-            while at != OURS && crumbs.len() < 50 {
+            while at != OURS && at != QUICK && crumbs.len() < 50 {
                 let t = d.book.tile(&at).ok_or("That folder isn't there any more.")?;
                 crumbs.push(json!({ "name": t.name, "path": t.id }));
                 at = t.parent.clone();
             }
-            crumbs.push(json!({ "name": "My tiles", "path": OURS }));
+            crumbs.push(if at == QUICK { json!({ "name": "Apps", "path": QUICK }) } else { json!({ "name": "My tiles", "path": OURS }) });
             crumbs.reverse();
-            let items: Vec<Value> = d.book.inside(path).map(|t| show(t, &d.book)).collect();
+            let items: Vec<Value> = d.book.inside(path).filter(|t| t.kind != Kind::Widget).map(|t| show(t, &d.book)).collect();
             Ok(json!({ "path": path, "ours": true, "crumbs": crumbs, "places": places(), "total": items.len(), "items": items }))
         });
     }
@@ -959,40 +1074,88 @@ mod tests {
     fn pl(mon: usize, col: i32, row: i32) -> Place {
         Place { mon, col, row }
     }
-    fn ids(n: &[&str]) -> Vec<(String, Size)> {
-        n.iter().map(|x| (x.to_string(), Size::M)).collect()
+    const M: Span = (2, 2);
+    fn ids(n: &[&str]) -> Vec<(String, Span)> {
+        n.iter().map(|x| (x.to_string(), M)).collect()
+    }
+    fn apart(v: &[(String, Span)], p: &BTreeMap<String, Place>) -> bool {
+        let all: Vec<_> = v.iter().flat_map(|(k, s)| cells(&p[k], *s)).collect();
+        all.iter().collect::<HashSet<_>>().len() == all.len()
     }
     #[test]
     fn placing() {
-        let grids = [(3, 5), (6, 2), (3, 5)];
+        let grids = [(6, 10), (12, 4), (6, 10)];
         // New ones fill the main monitor down each column.
         let (p, lost) = arrange(&ids(&["a", "b", "c"]), &BTreeMap::new(), &grids, 1, None);
-        assert_eq!((p["a"], p["b"], p["c"], lost), (pl(1, 0, 0), pl(1, 0, 1), pl(1, 1, 0), 0));
+        assert_eq!((p["a"], p["b"], p["c"], lost), (pl(1, 0, 0), pl(1, 0, 2), pl(1, 2, 0), 0));
         // A clash moves the later one to the nearest gap; the dropped one keeps its spot.
-        let saved = BTreeMap::from([("a".into(), pl(0, 1, 1)), ("b".into(), pl(0, 1, 1))]);
+        let saved = BTreeMap::from([("a".into(), pl(0, 2, 2)), ("b".into(), pl(0, 2, 2))]);
         let (p, _) = arrange(&ids(&["a", "b"]), &saved, &grids, 1, Some("b"));
-        assert_eq!(p["b"], pl(0, 1, 1));
-        assert_eq!((p["a"].col - 1).abs() + (p["a"].row - 1).abs(), 1);
+        assert_eq!(p["b"], pl(0, 2, 2));
+        assert_eq!((p["a"].col - 2).abs() + (p["a"].row - 2).abs(), 2);
         // Unplugged monitor: still shown somewhere.
         let (p, lost) = arrange(&ids(&["a"]), &BTreeMap::from([("a".into(), pl(2, 0, 0))]), &grids[..2], 1, None);
         assert_eq!((p["a"].mon, lost), (1, 0));
         // More than everything can hold is counted, never silently dropped.
-        let many: Vec<(String, Size)> = (0..50).map(|i| (format!("{i:02}"), Size::M)).collect();
+        let many: Vec<(String, Span)> = (0..50).map(|i| (format!("{i:02}"), M)).collect();
         let (p, lost) = arrange(&many, &BTreeMap::new(), &grids, 1, None);
         assert_eq!((p.len(), lost), (42, 8));
-        // Large tiles never overlap others.
-        let mut big = ids(&["a", "b", "c", "d"]);
-        big[1].1 = Size::L;
-        let (p, _) = arrange(&big, &BTreeMap::new(), &grids, 1, None);
-        let all: Vec<_> = big.iter().flat_map(|(k, s)| cells(&p[k], *s)).collect();
-        assert_eq!(all.iter().collect::<HashSet<_>>().len(), 7);
+        // Four small ones share a medium spot, and nothing ever overlaps.
+        let mut mixed = ids(&["a", "b", "c", "d", "e", "f"]);
+        for i in 0..4 {
+            mixed[i].1 = (1, 1);
+        }
+        (mixed[4].1, mixed[5].1) = ((4, 4), (3, 4)); // a large tile and a widget
+        let (p, lost) = arrange(&mixed, &BTreeMap::new(), &grids, 1, None);
+        assert!(lost == 0 && apart(&mixed, &p));
+        assert!(["a", "b", "c", "d"].iter().all(|k| p[*k].col == 0 && p[*k].row < 4));
     }
     #[test]
     fn dropping_trades_places() {
         let mut b = Book { places: BTreeMap::from([("a".into(), pl(0, 0, 0)), ("b".into(), pl(1, 2, 2))]), ..Default::default() };
         let now = b.places.clone();
-        put(&mut b, &now, "a", pl(1, 2, 2));
+        put(&mut b, &now, "a", pl(1, 2, 2), (65.0, 75.0));
         assert_eq!((b.places["a"], b.places["b"]), (pl(1, 2, 2), pl(0, 0, 0)));
+    }
+    #[test]
+    fn widgets() {
+        let mut b = Book { version: 3, ..Default::default() };
+        let games = b.add(Kind::Folder, "Games", "", OURS, Look::default()).unwrap();
+        let one = b.add(Kind::Widget, "Notes", "notes", OURS, Look::default()).unwrap();
+        let two = b.add(Kind::Widget, "Notes", "notes", OURS, Look::default()).unwrap(); // as many as you like
+        assert!(one != two && !b.reparent(&one, &games)); // a folder is no place for a note
+        b.tile_mut(&one).unwrap().data = json!({ "text": "milk\n日本語" });
+        // About the same size whatever size the icons are.
+        for icon in [48.0, 96.0, 168.0, 200.0] {
+            let mut c = config::Config::default();
+            c.desktop.icon_size = icon;
+            let k = cell(&c);
+            let s = b.span(&one, k);
+            let (w, h) = (s.0 as f64 * k.0, s.1 as f64 * k.1);
+            assert!((330.0..330.0 + k.0).contains(&w) && (290.0..290.0 + k.1).contains(&h), "{icon}: {w}x{h}");
+        }
+        let f = std::env::temp_dir().join("frosty-widget-test.json");
+        save(&b, &f);
+        assert_eq!(load(&f), b);
+        assert!(!fs::read_to_string(&f).unwrap().contains("\"data\": null")); // only widgets carry any
+    }
+    #[test]
+    fn older_places_move_to_the_finer_grid() {
+        let d = std::env::temp_dir().join("frosty-v2");
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("desktop.json"), r##"{"version":2,"tiles":[{"id":"frosty:1","kind":"folder","name":"A","parent":"frosty:","color":null,"icon":"x.png","size":"l"}],"places":{"frosty:1":{"mon":1,"col":2,"row":3}}}"##).unwrap();
+        let b = load(&d.join("desktop.json"));
+        assert_eq!((b.version, b.places["frosty:1"], b.tiles[0].look.size, b.tiles[0].look.fit), (3, pl(1, 4, 6), Size::L, None));
+        assert!(d.join("desktop.v2.json").exists());
+    }
+    #[test]
+    fn apps_page() {
+        let mut b = Book { version: 3, ..Default::default() };
+        let a = b.add(Kind::App, "Steam", "app:Steam", QUICK, Look::default()).unwrap();
+        assert!(b.add(Kind::App, "Steam", "app:Steam", OURS, Look::default()).is_some()); // on the desktop as well
+        let f = b.add(Kind::Folder, "Work", "", QUICK, Look::default()).unwrap();
+        assert!(b.reparent(&a, &f) && b.reparent(&a, QUICK) && b.reparent(&a, OURS));
+        assert_eq!((b.inside(QUICK).count(), b.inside(OURS).count()), (1, 2));
     }
     #[test]
     fn names() {
@@ -1027,7 +1190,7 @@ mod tests {
         let mut b = Book { looks: BTreeMap::from([("c:\\d\\a".into(), look.clone()), ("c:\\d\\a\\x.txt".into(), look.clone()), ("c:\\d\\ab".into(), look)]), ..Default::default() };
         follow(&mut b, "C:\\D\\A", "C:\\D\\New");
         assert_eq!(b.looks.keys().collect::<Vec<_>>(), ["c:\\d\\ab", "c:\\d\\new", "c:\\d\\new\\x.txt"]);
-        b.version = 2;
+        b.version = 3;
         b.add(Kind::File, "Song", "C:\\D\\New\\Song.wav", OURS, Look::default());
         follow(&mut b, "C:\\D\\New", "D:\\Beats");
         assert_eq!(b.tiles[0].target, "D:\\Beats\\Song.wav");
@@ -1044,7 +1207,7 @@ mod tests {
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("desktop.json"), r##"{"looks":{"c:\\a":{"color":"#ff0000","size":"l"}},"places":{"c:\\a":{"mon":1,"col":2,"row":3}}}"##).unwrap();
         let b = load(&d.join("desktop.json"));
-        assert_eq!((b.version, b.tiles.len(), b.places.len(), b.looks.len()), (2, 0, 0, 1));
+        assert_eq!((b.version, b.tiles.len(), b.places.len(), b.looks.len()), (3, 0, 0, 1));
         assert!(d.join("desktop.v1.json").exists());
     }
     #[test]
@@ -1080,13 +1243,18 @@ mod tests {
     }
     #[test]
     fn grid_fits_each_monitor() {
-        let c = config::Config::default();
-        for (w, h, s) in [(1080, 1920, 1.0), (3440, 1440, 1.25)] {
-            let m = Mon { rect: RECT { left: 0, top: 0, right: w, bottom: h }, scale: s };
-            let g = grid(&m, &c);
-            assert!(g.left >= 0.0 && g.left + g.cols as f64 * g.cell_w <= w as f64 / s);
-            assert!(g.top >= c.bar.height && g.top + g.rows as f64 * g.cell_h <= h as f64 / s);
-            assert!(g.cols >= 7 && g.rows >= 6);
+        let mut c = config::Config::default();
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            c.bar.edge = edge;
+            for (w, h, s) in [(1080, 1920, 1.0), (3440, 1440, 1.25)] {
+                let m = Mon { rect: RECT { left: 0, top: 0, right: w, bottom: h }, scale: s };
+                let g = grid(&m, &c);
+                let (r, b) = (g.left + g.cols as f64 * g.cell_w, g.top + g.rows as f64 * g.cell_h);
+                let (w, h, k) = (w as f64 / s, h as f64 / s, c.bar.height);
+                assert!(g.left >= if edge == Edge::Left { k } else { 0.0 } && r <= if edge == Edge::Right { w - k } else { w }, "{edge:?}");
+                assert!(g.top >= if edge == Edge::Top { k } else { 0.0 } && b <= if edge == Edge::Bottom { h - k } else { h }, "{edge:?}");
+                assert!(g.cols >= 14 && g.rows >= 12 && g.cols % 2 == 0 && g.rows % 2 == 0);
+            }
         }
     }
 }

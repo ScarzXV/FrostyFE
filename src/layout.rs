@@ -90,9 +90,11 @@ pub fn check_bars(app: &AppHandle, seen: &mut HashMap<usize, isize>) {
     let bars: Vec<(usize, RECT)> = SCREENS.lock().unwrap().iter().enumerate().filter(|(_, s)| s.bar_state == Dock::Shown).map(|(i, s)| (i, s.bar)).collect();
     for (i, r) in bars {
         let Some(bar) = find(app, &format!("bar-{i}")) else { continue };
-        let y = (r.top + r.bottom) / 2;
+        let (w, t) = (r.right - r.left, r.bottom - r.top);
         let over = [0.02, 0.5, 0.97].iter().find_map(|f| unsafe {
-            let h = GetAncestor(WindowFromPoint(POINT { x: r.left + ((r.right - r.left) as f64 * f) as i32, y }), GA_ROOT);
+            let along = |len: i32| (len as f64 * f) as i32;
+            let p = if t > w { POINT { x: r.left + w / 2, y: r.top + along(t) } } else { POINT { x: r.left + along(w), y: r.top + t / 2 } };
+            let h = GetAncestor(WindowFromPoint(p), GA_ROOT);
             let mut pid = 0;
             GetWindowThreadProcessId(h, Some(&mut pid));
             (h != bar && pid != std::process::id() && !h.is_invalid()).then_some(h)
@@ -173,10 +175,7 @@ fn ensure(app: &AppHandle, label: &str, topmost: bool) -> Option<HWND> {
 /// Where the bar goes when it doesn't reserve its strip.
 fn strip(m: &Mon, edge: Edge, height: f64) -> RECT {
     let px = (height * m.scale).round() as i32;
-    match edge {
-        Edge::Top => RECT { bottom: m.rect.top + px, ..m.rect },
-        Edge::Bottom => RECT { top: m.rect.bottom - px, ..m.rect },
-    }
+    screens::slice(&m.rect, edge, px)
 }
 
 fn abd(h: HWND) -> APPBARDATA {
@@ -196,12 +195,14 @@ impl Layout {
             if self.appbars.insert(h.0 as isize) {
                 SHAppBarMessage(ABM_NEW, &mut d);
             }
-            d.uEdge = if edge == Edge::Top { ABE_TOP } else { ABE_BOTTOM };
-            d.rc = m.rect;
-            let fit = |rc: &mut RECT| match edge {
-                Edge::Top => rc.bottom = rc.top + px,
-                Edge::Bottom => rc.top = rc.bottom - px,
+            d.uEdge = match edge {
+                Edge::Top => ABE_TOP,
+                Edge::Bottom => ABE_BOTTOM,
+                Edge::Left => ABE_LEFT,
+                Edge::Right => ABE_RIGHT,
             };
+            d.rc = m.rect;
+            let fit = |rc: &mut RECT| *rc = screens::slice(rc, edge, px);
             fit(&mut d.rc);
             SHAppBarMessage(ABM_QUERYPOS, &mut d);
             fit(&mut d.rc);
@@ -270,6 +271,7 @@ impl Layout {
                 bar_state: was.map(|w| w.bar_state.clone()).unwrap_or(Dock::Hidden),
                 bar_boxes: was.map(|w| w.bar_boxes.clone()).unwrap_or_default(),
                 bar_rest: None,
+                dock_rest: None,
                 home_hwnd: home.0 as isize,
                 tiles: was.map(|w| w.tiles.clone()).unwrap_or_default(),
                 clear: was.is_some_and(|w| w.clear && w.home_hwnd == home.0 as isize),

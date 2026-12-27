@@ -1,5 +1,5 @@
 //! The full-screen layer that holds Start, Search and Tasks, and the small pop-up panel.
-use crate::{apps, capture, layout, monitors, screens, vitals, Shared};
+use crate::{apps, capture, config, config::Edge, layout, monitors, screens, vitals, Shared};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::time::{Duration, Instant};
@@ -11,7 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Clear space around the panel for its shadow, in unscaled pixels.
 const PAD: f64 = 34.0;
 
-#[derive(Default, Debug)]
+#[derive(Debug)]
 pub struct Panel {
     key: String,
     open: bool,
@@ -19,9 +19,15 @@ pub struct Panel {
     turn: u32,
     x: i32,
     y: i32,
-    below: bool,
+    /// The side its opener is on. It opens away from there.
+    from: Edge,
     mon: Option<monitors::Mon>,
     closed: Option<(String, Instant)>,
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Panel { key: String::new(), open: false, turn: 0, x: 0, y: 0, from: Edge::Top, mon: None, closed: None }
+    }
 }
 #[derive(Default, Debug)]
 pub struct Stage {
@@ -211,7 +217,7 @@ pub fn close(app: &AppHandle) {
     let _ = app.emit_to(format!("home-{i}").as_str(), "glide", false);
     let a = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(260));
+        std::thread::sleep(config::paced(260));
         // Unless it was opened again meanwhile.
         if a.state::<Shared>().lock().unwrap().stage.turn == turn {
             if let Some(h) = layout::find(&a, "stage") {
@@ -223,7 +229,6 @@ pub fn close(app: &AppHandle) {
 
 // ---------- panel ----------
 
-/// `x` is the button's center inside the calling window, in unscaled pixels.
 /// Frosty's desktop menu. One right-click can be noticed twice, by the page and by the thread
 /// that watches the mouse, and a second opening would close it again.
 pub fn desk_menu(app: &AppHandle, label: &str) {
@@ -231,11 +236,13 @@ pub fn desk_menu(app: &AppHandle, label: &str) {
     if LAST.lock().unwrap().replace(Instant::now()).is_some_and(|t| t.elapsed() < Duration::from_millis(350)) {
         return;
     }
-    open_panel(app, label, "desk", Some("frosty:".into()), 0.0);
+    open_panel(app, label, "desk", Some("frosty:".into()), 0.0, None);
 }
-pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, x: f64) {
+/// `at` is the button's center along the calling window, in unscaled pixels. A widget gives
+/// its top as well, and its editor opens right over it.
+pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, at: f64, top: Option<f64>) {
     // Right-click menus open at the mouse; the rest open at their button.
-    let menu = matches!(kind, "item" | "desk" | "create" | "apps");
+    let menu = matches!(kind, "item" | "desk" | "create" | "apps" | "widgets") || (kind == "edit" && label == "panel");
     let from_menu = menu && label == "panel"; // one menu leading to another stays put
     if menu && !from_menu {
         crate::desktop::clicked(label.starts_with("home").then(screens::cursor));
@@ -252,7 +259,6 @@ pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, 
     let r = layout::rect_of(h);
     let c = screens::cursor();
     let key = if menu { format!("{kind}:{},{}", c.x, c.y) } else { format!("{kind}:{}:{i}", id.clone().unwrap_or_default()) };
-    let below = menu || (r.top + r.bottom) / 2 < (m.rect.top + m.rect.bottom) / 2;
     let turn = {
         let st = app.state::<Shared>();
         let mut s = st.lock().unwrap();
@@ -267,22 +273,38 @@ pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, 
             }
         }
         // The dock's window has empty room above the icons for them to grow into.
-        let lift = if kind == "app" { (s.config.dock.strip() - s.config.dock.icon_size - 22.0) * m.scale } else { 0.0 } as i32;
+        let lift = if kind == "app" { (s.config.dock.window() - s.config.dock.icon_size - 22.0) * m.scale } else { 0.0 } as i32;
+        let from = match label.split('-').next() {
+            Some("bar") => s.config.bar.edge,
+            Some("dock") => s.config.dock.edge,
+            _ => Edge::Top,
+        };
         let p = &mut s.panel;
         p.key = key;
         if !from_menu {
-            p.x = r.left + (x * m.scale) as i32;
-            p.y = if below { r.bottom - lift } else { r.top + lift };
+            let at = (at * m.scale) as i32;
+            (p.x, p.y) = match from {
+                Edge::Top => (r.left + at, r.bottom - lift),
+                Edge::Bottom => (r.left + at, r.top + lift),
+                Edge::Left => (r.right - lift, r.top + at),
+                Edge::Right => (r.left + lift, r.top + at),
+            };
+            if let Some(t) = top {
+                p.y = r.top + ((t - 4.0) * m.scale) as i32;
+            }
         }
         p.open = false; // so hiding the old one below doesn't count as closing this one
         if menu && !from_menu {
             (p.x, p.y) = (c.x + (150.0 * m.scale) as i32, c.y);
         }
-        p.below = below;
+        if !from_menu {
+            p.from = from;
+        }
         p.mon = Some(m.clone());
         p.turn += 1;
-        p.turn
+        (p.turn, p.from)
     };
+    let (turn, from) = turn;
     // Out of the way first, or it would end up in its own backdrop.
     if let Some(h) = layout::find(app, "panel") {
         layout::hide(h);
@@ -294,7 +316,7 @@ pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, 
     let _ = app.emit_to(
         "panel",
         "panel",
-        json!({ "kind": kind, "id": id, "taskbar": wanted, "turn": turn, "below": below, "max": m.h() as f64 / m.scale * 0.76 }),
+        json!({ "kind": kind, "id": id, "taskbar": wanted, "turn": turn, "below": from == Edge::Top, "from": from, "max": m.h() as f64 / m.scale * 0.76 }),
     );
 }
 
@@ -310,7 +332,7 @@ pub fn measure_panel(app: &AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
         if p.turn != turn {
             return vec![];
         }
-        panel_rect(&m, p.x, p.y, p.below, w, h)
+        panel_rect(&m, p.x, p.y, p.from, w, h)
     };
     let m = app.state::<Shared>().lock().unwrap().panel.mon.clone().unwrap();
     let pad = (PAD * m.scale) as i32;
@@ -340,11 +362,16 @@ pub fn measure_panel(app: &AppHandle, turn: u32, w: f64, h: f64) -> Vec<u8> {
     first
 }
 
-pub fn panel_rect(m: &monitors::Mon, x: i32, y: i32, below: bool, w: f64, h: f64) -> RECT {
+pub fn panel_rect(m: &monitors::Mon, x: i32, y: i32, from: Edge, w: f64, h: f64) -> RECT {
     let (pw, ph) = ((w * m.scale).ceil() as i32, (h * m.scale).ceil() as i32);
     let gap = (8.0 * m.scale) as i32;
-    let left = (x - pw / 2).min(m.rect.right - pw - gap).max(m.rect.left + gap);
-    let top = if below { y + gap / 2 } else { y - ph - gap / 2 };
+    let (left, top) = match from {
+        Edge::Top => (x - pw / 2, y + gap / 2),
+        Edge::Bottom => (x - pw / 2, y - ph - gap / 2),
+        Edge::Left => (x + gap / 2, y - ph / 2),
+        Edge::Right => (x - pw - gap / 2, y - ph / 2),
+    };
+    let left = left.min(m.rect.right - pw - gap).max(m.rect.left + gap);
     let top = top.min(m.rect.bottom - ph - gap).max(m.rect.top + gap);
     RECT { left, top, right: left + pw, bottom: top + ph }
 }
@@ -392,7 +419,7 @@ pub fn hide_panel(app: &AppHandle) {
     let _ = app.emit_to("panel", "leave", ());
     let a = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(150));
+        std::thread::sleep(config::paced(150));
         if a.state::<Shared>().lock().unwrap().panel.turn == turn {
             let mine = ours_in_front();
             if let Some(h) = layout::find(&a, "panel") {
@@ -493,12 +520,17 @@ mod tests {
     #[test]
     fn panel_stays_on_its_monitor() {
         let m = monitors::Mon { rect: RECT { left: 1920, top: -300, right: 3000, bottom: 1620 }, scale: 1.5 };
-        let r = panel_rect(&m, 2990, -216, true, 340.0, 400.0);
+        let r = panel_rect(&m, 2990, -216, Edge::Top, 340.0, 400.0);
         assert!(r.right <= 3000 && r.left >= 1920 && r.top >= -300);
         assert_eq!((r.right - r.left, r.bottom - r.top), (510, 600));
-        let r = panel_rect(&m, 1930, 1500, false, 340.0, 400.0);
+        let r = panel_rect(&m, 1930, 1500, Edge::Bottom, 340.0, 400.0);
         assert!(r.left >= 1920 && r.bottom <= 1500);
-        let r = panel_rect(&m, 2400, -216, true, 340.0, 1200.0); // nearly too tall
+        let r = panel_rect(&m, 2400, -216, Edge::Top, 340.0, 1200.0); // nearly too tall
         assert!(r.bottom <= 1620);
+        // Beside a bar or dock on the left or right, level with the button.
+        let r = panel_rect(&m, 1990, 700, Edge::Left, 340.0, 400.0);
+        assert!(r.left > 1990 && (r.top + r.bottom) / 2 == 700);
+        let r = panel_rect(&m, 2930, 1600, Edge::Right, 340.0, 400.0);
+        assert!(r.right < 2930 && r.bottom <= 1620);
     }
 }

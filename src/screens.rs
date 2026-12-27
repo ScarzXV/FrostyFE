@@ -31,10 +31,12 @@ pub struct Screen {
     pub game: bool,
     pub bar_hwnd: isize,
     pub bar_state: Dock,
-    /// Left and right of each glass box, in unscaled pixels from the bar's left.
+    /// Start and end of each glass box along the bar, in unscaled pixels.
     pub bar_boxes: Vec<(f64, f64)>,
     /// When the mouse came to rest on the bar's edge.
     pub bar_rest: Option<Instant>,
+    /// The same for the dock, where its edge leads on to another monitor.
+    pub dock_rest: Option<Instant>,
     pub home_hwnd: isize,
     /// Everything clickable on the desktop: left, top, width, height in unscaled pixels.
     pub tiles: Vec<[f64; 4]>,
@@ -42,9 +44,9 @@ pub struct Screen {
     pub clear: bool,
 }
 pub static SCREENS: Mutex<Vec<Screen>> = Mutex::new(vec![]);
-/// Monitor whose dock has a window list open, or -1.
 /// Monitor whose bar has a menu open, or -1.
 pub static BAR_PANEL: AtomicIsize = AtomicIsize::new(-1);
+/// Monitor whose dock has a window list open, or -1.
 pub static DOCK_PANEL: AtomicIsize = AtomicIsize::new(-1);
 
 pub fn at_cursor() -> usize {
@@ -63,18 +65,54 @@ pub fn inside(r: &RECT, p: POINT) -> bool {
     p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
 
+/// The part of a rectangle along one of its edges, `px` thick.
+pub fn slice(r: &RECT, e: Edge, px: i32) -> RECT {
+    match e {
+        Edge::Top => RECT { bottom: r.top + px, ..*r },
+        Edge::Bottom => RECT { top: r.bottom - px, ..*r },
+        Edge::Left => RECT { right: r.left + px, ..*r },
+        Edge::Right => RECT { left: r.right - px, ..*r },
+    }
+}
+/// The monitor without the bar's strip, if the dock shares its edge.
+fn beside_bar(s: &Screen, c: &config::Config) -> RECT {
+    let (m, b) = (s.mon.rect, &s.bar);
+    if c.bar.edge != c.dock.edge {
+        return m;
+    }
+    match c.bar.edge {
+        Edge::Top => RECT { top: b.bottom, ..m },
+        Edge::Bottom => RECT { bottom: b.top, ..m },
+        Edge::Left => RECT { left: b.right, ..m },
+        Edge::Right => RECT { right: b.left, ..m },
+    }
+}
+/// The dock's window: along its edge, in the middle, just inside the bar if they share it.
 pub fn dock_rect(s: &Screen, c: &config::Config) -> RECT {
-    let m = &s.mon;
-    let w = ((s.dock_w * m.scale).ceil() as i32).clamp(1, m.w());
-    let h = (c.dock.strip() * m.scale).round() as i32;
-    let left = m.rect.left + (m.w() - w) / 2;
-    let top = match c.dock.edge {
-        Edge::Bottom => m.rect.bottom - h,
-        // Sharing the top with the bar: hang just below it.
-        Edge::Top if c.bar.edge == Edge::Top => s.bar.bottom,
-        Edge::Top => m.rect.top,
-    };
-    RECT { left, top, right: left + w, bottom: top + h }
+    let room = beside_bar(s, c);
+    let r = slice(&room, c.dock.edge, (c.dock.window() * s.mon.scale).round() as i32);
+    let want = (s.dock_w * s.mon.scale).ceil() as i32;
+    if c.dock.edge.side() {
+        let h = want.clamp(1, s.mon.h());
+        let top = s.mon.rect.top + (s.mon.h() - h) / 2;
+        RECT { top, bottom: top + h, ..r }
+    } else {
+        let w = want.clamp(1, s.mon.w());
+        let left = s.mon.rect.left + (s.mon.w() - w) / 2;
+        RECT { left, right: left + w, ..r }
+    }
+}
+/// Where the mouse keeps the dock out: its icons, and everything from them to the edge.
+fn dock_zone(s: &Screen, c: &config::Config) -> RECT {
+    let (r, m) = (dock_rect(s, c), s.mon.rect);
+    let px = (c.dock.strip() * s.mon.scale).round() as i32;
+    let z = slice(&beside_bar(s, c), c.dock.edge, px);
+    match c.dock.edge {
+        Edge::Top => RECT { top: m.top, bottom: z.bottom, ..r },
+        Edge::Bottom => RECT { top: z.top, bottom: m.bottom, ..r },
+        Edge::Left => RECT { left: m.left, right: z.right, ..r },
+        Edge::Right => RECT { left: z.left, right: m.right, ..r },
+    }
 }
 pub fn place_dock(s: &Screen, c: &config::Config) {
     let r = dock_rect(s, c);
@@ -86,13 +124,20 @@ pub fn place_dock(s: &Screen, c: &config::Config) {
     }
 }
 
-/// Is the mouse pushed right up against the dock's edge of this monitor?
-pub fn at_edge(m: &RECT, edge: Edge, p: POINT) -> bool {
-    inside(m, p)
-        && match edge {
-            Edge::Bottom => p.y >= m.bottom - 2,
-            Edge::Top => p.y <= m.top + 1,
-        }
+/// Is the mouse pushed right up against this edge of the monitor?
+pub fn at_edge(m: &RECT, edge: Edge, p: POINT, reach: i32) -> bool {
+    inside(m, p) && inside(&slice(m, edge, reach), p)
+}
+/// How close to the edge counts. The mouse stops at the outside of your desk, but between two
+/// monitors it sails straight on, so there it only has to come near.
+fn reach(all: &[RECT], m: &RECT, edge: Edge, scale: f64) -> i32 {
+    let next = all.iter().any(|o| match edge {
+        Edge::Top => o.bottom == m.top && o.left < m.right && o.right > m.left,
+        Edge::Bottom => o.top == m.bottom && o.left < m.right && o.right > m.left,
+        Edge::Left => o.right == m.left && o.top < m.bottom && o.bottom > m.top,
+        Edge::Right => o.left == m.right && o.top < m.bottom && o.bottom > m.top,
+    });
+    if next { (8.0 * scale) as i32 } else { 2 }
 }
 
 /// One step of the dock's behavior. `None` means nothing changes.
@@ -103,7 +148,7 @@ pub fn step(d: &Dock, edge: bool, over: bool, busy: bool, hide_ms: u64, now: Ins
         Dock::Exiting(t) if now >= *t => Some(Dock::Hidden),
         Dock::Shown if !keep => Some(Dock::Leaving(now + Duration::from_millis(hide_ms))),
         Dock::Leaving(_) if keep => Some(Dock::Shown),
-        Dock::Leaving(t) if now >= *t => Some(Dock::Exiting(now + Duration::from_millis(230))),
+        Dock::Leaving(t) if now >= *t => Some(Dock::Exiting(now + config::paced(200) + Duration::from_millis(30))),
         _ => None,
     }
 }
@@ -111,7 +156,9 @@ pub fn step(d: &Dock, edge: bool, over: bool, busy: bool, hide_ms: u64, now: Ins
 /// Is the mouse on one of the bar's boxes? The gaps between them don't count, so the bar
 /// gets out of the way as soon as you aim for something behind it.
 pub fn on_bar(s: &Screen, p: POINT) -> bool {
-    let x = (p.x - s.bar.left) as f64 / s.mon.scale;
+    let b = &s.bar;
+    let side = b.bottom - b.top > b.right - b.left;
+    let x = if side { p.y - b.top } else { p.x - b.left } as f64 / s.mon.scale;
     inside(&s.bar, p) && (s.bar_boxes.is_empty() || s.bar_boxes.iter().any(|(a, b)| x >= a - 8.0 && x <= b + 8.0))
 }
 
@@ -166,6 +213,7 @@ pub fn spawn_dock(app: AppHandle) {
             awake = false;
             let mut list = SCREENS.lock().unwrap();
             let mut flips = vec![];
+            let rects: Vec<RECT> = list.iter().map(|s| s.mon.rect).collect();
             for (i, s) in list.iter_mut().enumerate() {
                 // Empty desktop belongs to the wallpaper, tiles to Frosty. Never changes under
                 // a held button, so drags of either kind finish where they started.
@@ -178,9 +226,13 @@ pub fn spawn_dock(app: AppHandle) {
                 let next = if s.full {
                     (s.dock != Dock::Hidden).then_some(Dock::Hidden)
                 } else {
-                    let r = dock_rect(s, &cfg);
-                    let edge = always || (at_edge(&s.mon.rect, cfg.dock.edge, p) && !(held && s.dock == Dock::Hidden));
-                    step(&s.dock, edge, inside(&r, p), DOCK_PANEL.load(Relaxed) == i as isize, cfg.dock.hide_ms, now)
+                    let near = reach(&rects, &s.mon.rect, cfg.dock.edge, s.mon.scale);
+                    let away = matches!(s.dock, Dock::Hidden | Dock::Exiting(_));
+                    let touch = at_edge(&s.mon.rect, cfg.dock.edge, p, near) && !(held && s.dock == Dock::Hidden);
+                    s.dock_rest = if touch { s.dock_rest.or(Some(now)) } else { None };
+                    // On the way to the next monitor, passing by isn't asking for it.
+                    let edge = always || s.dock_rest.is_some_and(|t| !away || near <= 2 || now - t >= Duration::from_millis(110));
+                    step(&s.dock, edge, inside(&dock_zone(s, &cfg), p), DOCK_PANEL.load(Relaxed) == i as isize, cfg.dock.hide_ms, now)
                 };
                 if let Some(n) = next {
                     if n == Dock::Shown && matches!(s.dock, Dock::Hidden | Dock::Exiting(_)) {
@@ -197,7 +249,7 @@ pub fn spawn_dock(app: AppHandle) {
                 let next = if s.game || (fixed && s.full) {
                     (s.bar_state != Dock::Hidden).then_some(Dock::Hidden)
                 } else {
-                    let touch = at_edge(&s.mon.rect, cfg.bar.edge, p) && (up || !held);
+                    let touch = at_edge(&s.mon.rect, cfg.bar.edge, p, reach(&rects, &s.mon.rect, cfg.bar.edge, s.mon.scale)) && (up || !held);
                     s.bar_rest = if touch { s.bar_rest.or(Some(now)) } else { None };
                     let rested = s.bar_rest.is_some_and(|t| up || now - t >= Duration::from_millis(cfg.bar.show_ms));
                     // Holding the button keeps it: that's a slider being dragged.
@@ -207,14 +259,15 @@ pub fn spawn_dock(app: AppHandle) {
                 if let Some(n) = next {
                     if n == Dock::Shown && matches!(s.bar_state, Dock::Hidden | Dock::Exiting(_)) {
                         // Its glass, from what's really there, before it covers it.
-                        if let Some(px) = capture::grab(&s.bar, 48, 2) {
-                            let _ = app.emit_to(format!("bar-{i}").as_str(), "under", capture::bmp_url(&px, 48, 2));
+                        let (w, h) = if cfg.bar.edge.side() { (2, 48) } else { (48, 2) };
+                        if let Some(px) = capture::grab(&s.bar, w, h) {
+                            let _ = app.emit_to(format!("bar-{i}").as_str(), "under", capture::bmp_url(&px, w, h));
                         }
                     }
                     turn(&app, &format!("bar-{i}"), "bar", s.bar_hwnd, &s.bar_state, &n);
                     s.bar_state = n;
                 }
-                awake |= s.bar_rest.is_some() || (s.bar_state != Dock::Hidden && !fixed);
+                awake |= s.dock_rest.is_some() || s.bar_rest.is_some() || (s.bar_state != Dock::Hidden && !fixed);
                 awake |= s.dock != Dock::Hidden && !always;
             }
             let home = list.iter().position(|s| (s.clear || right == Some(s.home_hwnd)) && inside(&s.mon.rect, p)).map(|i| (i, list[i].home_hwnd));
@@ -276,14 +329,19 @@ pub fn spawn_glass(app: AppHandle) {
                 }
                 looked = true;
                 let line = (2.0 * k).round().max(1.0) as i32;
-                let a = RECT { bottom: r.top + line, ..*r };
-                let b = RECT { top: r.bottom - line, ..*r };
-                let (Some(a), Some(b)) = (capture::grab(&a, N, 1), capture::grab(&b, N, 1)) else { continue };
-                let px: Vec<u8> = a.into_iter().chain(b).collect();
+                let side = r.bottom - r.top > r.right - r.left;
+                let (e, f) = if side { (Edge::Left, Edge::Right) } else { (Edge::Top, Edge::Bottom) };
+                let (w, h) = if side { (1, N) } else { (N, 1) };
+                let (Some(a), Some(b)) = (capture::grab(&slice(r, e, line), w, h), capture::grab(&slice(r, f, line), w, h)) else { continue };
+                let px: Vec<u8> = if side {
+                    a.chunks(4).zip(b.chunks(4)).flat_map(|(a, b)| a.iter().chain(b).copied()).collect()
+                } else {
+                    a.into_iter().chain(b).collect()
+                };
                 let diff = px.iter().zip(&last[i]).map(|(x, y)| x.abs_diff(*y)).max().unwrap_or(255);
                 if diff > 4 || last[i].is_empty() {
                     moved = true;
-                    let _ = app.emit_to(format!("bar-{i}").as_str(), "under", capture::bmp_url(&px, N, 2));
+                    let _ = app.emit_to(format!("bar-{i}").as_str(), "under", if side { capture::bmp_url(&px, 2, N) } else { capture::bmp_url(&px, N, 2) });
                     last[i] = px;
                 }
             }
@@ -310,7 +368,7 @@ mod tests {
         let m = Mon { rect: RECT { left: 0, top: 0, right: 3440, bottom: 1440 }, scale: 1.25 };
         let s = Screen {
             bar: RECT { left: 0, top: 0, right: 3440, bottom: 70 }, mon: m, dock_hwnd: 0, dock_w: 0.0, dock: Dock::Hidden, full: false, game: false,
-            bar_hwnd: 0, bar_state: Dock::Shown, bar_boxes: vec![(12.0, 190.0), (1100.0, 1650.0)], bar_rest: None,
+            bar_hwnd: 0, bar_state: Dock::Shown, bar_boxes: vec![(12.0, 190.0), (1100.0, 1650.0)], bar_rest: None, dock_rest: None,
             home_hwnd: 0, tiles: vec![[24.0, 80.0, 120.0, 130.0]], clear: false,
         };
         let at = |x, y| on_bar(&s, POINT { x, y });
@@ -323,9 +381,40 @@ mod tests {
         assert!(!tile(195, 200) && !tile(100, 280) && !tile(-20, 200));
     }
     #[test]
+    fn any_side() {
+        let rects = [RECT { left: -1080, top: -114, right: 0, bottom: 1806 }, RECT { left: 0, top: 0, right: 3440, bottom: 1440 }];
+        // The side between two monitors only has to be neared; the outside is a hard stop.
+        assert_eq!((reach(&rects, &rects[1], Edge::Left, 1.25), reach(&rects, &rects[1], Edge::Right, 1.25), reach(&rects, &rects[1], Edge::Top, 1.25)), (10, 2, 2));
+        let mut c = config::Config::default();
+        let mut s = Screen {
+            mon: Mon { rect: rects[1], scale: 1.25 }, bar: RECT::default(), dock_hwnd: 0, dock_w: 600.0, dock: Dock::Hidden, full: false, game: false,
+            bar_hwnd: 0, bar_state: Dock::Hidden, bar_boxes: vec![(10.0, 60.0)], bar_rest: None, dock_rest: None, home_hwnd: 0, tiles: vec![], clear: false,
+        };
+        for bar in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            for dock in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+                (c.bar.edge, c.dock.edge) = (bar, dock);
+                s.bar = slice(&s.mon.rect, bar, 70);
+                let (d, z, m) = (dock_rect(&s, &c), dock_zone(&s, &c), s.mon.rect);
+                assert!(d.left >= m.left && d.right <= m.right && d.top >= m.top && d.bottom <= m.bottom, "{bar:?} {dock:?}");
+                let long = if dock.side() { d.bottom - d.top } else { d.right - d.left };
+                assert_eq!(long, 750);
+                if bar == dock {
+                    let (a, b) = (d, s.bar);
+                    assert!(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top, "{bar:?} covers the bar");
+                }
+                // From the very edge to the icons, the mouse never falls off the dock.
+                let mid = POINT { x: (d.left + d.right) / 2, y: (d.top + d.bottom) / 2 };
+                let p = match dock { Edge::Top => POINT { y: 0, ..mid }, Edge::Bottom => POINT { y: 1439, ..mid }, Edge::Left => POINT { x: 0, ..mid }, Edge::Right => POINT { x: 3439, ..mid } };
+                assert!(inside(&z, p) && at_edge(&m, dock, p, 2));
+            }
+        }
+        s.bar = slice(&s.mon.rect, Edge::Left, 70);
+        assert!(on_bar(&s, POINT { x: 30, y: 40 }) && !on_bar(&s, POINT { x: 30, y: 400 }));
+    }
+    #[test]
     fn dock_gesture() {
         let m = RECT { left: -1080, top: -200, right: 0, bottom: 1720 }; // rotated, left of main
-        let at = |x, y| at_edge(&m, Edge::Bottom, POINT { x, y });
+        let at = |x, y| at_edge(&m, Edge::Bottom, POINT { x, y }, 2);
         assert!(at(-500, 1719) && at(-1, 1718));
         assert!(!at(-500, 1700) && !at(5, 1719));
         let t = Instant::now();

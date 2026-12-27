@@ -19,7 +19,7 @@ function buildBg() {
   bg.replaceChildren(...blobs.map(b => b.e));
   drawBg();
   if (theme.background.animate && !paused && !calm.matches)
-    bgTimer = setInterval(drawBg, 1000 / Math.min(Math.max(theme.background.fps, 1), 60));
+    bgTimer = setInterval(drawBg, 1000 / Math.min(Math.max(theme.background.fps * ((theme.background.speed || 1) > 2 ? 2 : 1), 1), 60));
 }
 function drawBg() {
   const now = Date.now();
@@ -32,14 +32,17 @@ function drawBg() {
 // ---------- tiles ----------
 const desk = { tiles: new Map(), data: null, drag: null, ghost: null };
 const spot = (c, r) => [desk.data.grid.left + c * desk.data.grid.cell_w, desk.data.grid.top + r * desk.data.grid.cell_h];
+/** How much of the grid something takes up. */
+const spread = (t, it) => { t.style.setProperty("--w", it.w * desk.data.grid.cell_w + "px"); t.style.setProperty("--h", it.h * desk.data.grid.cell_h + "px"); };
 const moveTo = (t, x, y) => { t.style.setProperty("--x", x + "px"); t.style.setProperty("--y", y + "px"); };
 
 function drawDesk() {
   const d = desk.data, root = document.documentElement.style;
   if (!d) return;
   root.setProperty("--tile", cfg.desktop.icon_size + "px");
-  root.setProperty("--cw", d.grid.cell_w + "px");
-  root.setProperty("--ch", d.grid.cell_h + "px");
+  // A medium tile is two squares of the grid each way.
+  root.setProperty("--cw", d.grid.cell_w * 2 + "px");
+  root.setProperty("--ch", d.grid.cell_h * 2 + "px");
   document.documentElement.classList.toggle("nolabels", !cfg.desktop.labels);
   const live = new Set(d.items.map(i => i.path));
   for (const [p, t] of desk.tiles) if (!live.has(p)) {
@@ -50,12 +53,13 @@ function drawDesk() {
   d.items.forEach((it, i) => {
     let t = desk.tiles.get(it.path);
     if (!t) {
-      t = newTile(it);
+      t = it.kind === "widget" ? newWidget(it) : newTile(it);
       t.style.setProperty("--i", Math.min(i, 24));
       desk.tiles.set(it.path, t);
       $("#desk").append(t);
       hold(t);
-    } else dressTile(t, it);
+    } else it.kind === "widget" ? dressWidget(t, it) : dressTile(t, it);
+    spread(t, it);
     if (desk.drag?.t === t && desk.drag.moving) return;
     t.classList.remove("drag", "sink");
     moveTo(t, ...spot(it.col, it.row));
@@ -81,8 +85,8 @@ function tellTiles() {
 function hold(t) {
   let last = 0;
   t.onpointerdown = e => {
-    if (e.button !== 0) return;
-    const r = t.getBoundingClientRect(), [x, y] = spot(t.item.col, t.item.row);
+    if (e.button !== 0 || (t.widget && e.target.closest("button, input"))) return;
+    const [x, y] = spot(t.item.col, t.item.row);
     desk.drag = { t, id: e.pointerId, sx: e.clientX, sy: e.clientY, dx: e.clientX - x, dy: e.clientY - y, moving: false, busy: false, vx: 0, lx: e.clientX };
     t.setPointerCapture(e.pointerId);
     pick(t);
@@ -112,6 +116,7 @@ function hold(t) {
     t.style.removeProperty("--lean");
     if (!g.moving) {
       if (cancelled) return;
+      if (t.widget) return t.widget.click?.();
       const now = performance.now(), twice = now - last < 420;
       last = twice ? 0 : now;
       if (cfg.desktop.one_click || twice) { t.classList.add("opening"); setTimeout(() => t.classList.remove("opening"), 420); openItem(t.item, t); }
@@ -140,11 +145,15 @@ function ghost(g) {
   slot.classList.toggle("on", !!g && !g.into);
   if (g) {
     moveTo(slot, ...spot(g.col, g.row));
-    slot.classList.toggle("large", g.item.size === "l");
+    spread(slot, g.item);
+    for (const [k, c] of [["l", "large"], ["s", "small"]]) slot.classList.toggle(c, g.item.kind !== "widget" && g.item.size === k);
+    slot.classList.toggle("widget", g.item.kind === "widget");
   }
   if (!g || own) return f?.remove();
-  if (!f) { f = newTile(g.item); f.id = "ghost"; f.classList.add("drag"); $("#desk").append(f); }
-  else dressTile(f, g.item);
+  const w = g.item.kind === "widget";
+  if (!f) { f = w ? newWidget(g.item) : newTile(g.item); f.id = "ghost"; f.classList.add("drag"); $("#desk").append(f); }
+  else if (!w) dressTile(f, g.item);
+  spread(f, g.item);
   moveTo(f, g.x, g.y);
 }
 
@@ -169,6 +178,7 @@ VIEWS.home = {
     drawDesk();
   },
   back: buildBg,
+  vitals: vitalsWidgets,
 };
 if (kind === "home") {
   me.listen("glide", e => document.documentElement.classList.toggle("away", e.payload));

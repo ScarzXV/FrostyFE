@@ -392,7 +392,7 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
     crate::desktop::spawn(app.clone());
     spawn_win_key(app.clone());
     if with_tray {
-        crate::tray::spawn(Some(app.clone()));
+        crate::tray::start(&app);
     }
     crate::search::refresh(&shared.lock().unwrap().config.clone());
     // The very first start: show the few gestures there are to know.
@@ -602,6 +602,7 @@ impl State {
         serde_json::json!({ "items": self.items, "title": self.title })
     }
     pub fn look(&self) -> serde_json::Value {
+        config::set_pace(&self.theme);
         let mut theme = self.theme.clone();
         if let Some(a) = &self.config.accent {
             theme["accent"] = a.clone().into();

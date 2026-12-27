@@ -4,7 +4,9 @@
 //! Both reload live when saved.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, path::PathBuf, time::SystemTime};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, SystemTime};
+use std::{fs, path::PathBuf};
 
 pub const DEFAULT_THEME: &str = include_str!("../themes/frosty-dark.json");
 /// The look that shipped with 0.1, so an untouched copy can be upgraded.
@@ -16,6 +18,38 @@ const VERSION: u32 = 4;
 pub enum Edge {
     Top,
     Bottom,
+    Left,
+    Right,
+}
+impl Edge {
+    /// Left or right, where things stack downwards.
+    pub fn side(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+}
+
+/// How a tile's picture sits on its button.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// Covers the whole button.
+    #[default]
+    Fill,
+    /// A smaller picture on glass.
+    Inset,
+    /// No button at all, just the picture.
+    Bare,
+}
+
+/// How long Frosty's own animations take, in percent. Windows are put away on a timer once
+/// their exit has played, so the timers have to follow the speed you picked.
+static PACE: AtomicU32 = AtomicU32::new(100);
+pub fn set_pace(theme: &Value) {
+    let m = theme["motion"].as_f64().unwrap_or(1.0);
+    PACE.store(if m > 0.0 { (100.0 / m.clamp(0.3, 4.0)) as u32 } else { 12 }, Relaxed);
+}
+pub fn paced(ms: u64) -> Duration {
+    Duration::from_millis(ms * PACE.load(Relaxed) as u64 / 100)
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -66,6 +100,10 @@ impl Dock {
     pub fn strip(&self) -> f64 {
         (self.icon_size * self.magnify + 66.0).ceil()
     }
+    /// The window itself. On the left and right, names show beside the icons and need width.
+    pub fn window(&self) -> f64 {
+        self.strip() + if self.edge.side() { 190.0 } else { 0.0 }
+    }
 }
 impl Default for Dock {
     fn default() -> Self {
@@ -78,14 +116,17 @@ impl Default for Dock {
 pub struct Desktop {
     /// Show your tiles.
     pub show: bool,
+    /// A medium tile. Small ones are half of it, large ones a bit over twice.
     pub icon_size: f64,
+    /// For every tile that hasn't got its own.
+    pub fit: Fit,
     pub labels: bool,
     /// Open with one click instead of two.
     pub one_click: bool,
 }
 impl Default for Desktop {
     fn default() -> Self {
-        Desktop { show: true, icon_size: 96.0, labels: true, one_click: false }
+        Desktop { show: true, icon_size: 96.0, fit: Fit::Fill, labels: true, one_click: false }
     }
 }
 

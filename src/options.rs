@@ -1,6 +1,6 @@
 //! Every setting the Settings page can change. Values come from the page, so each is checked
 //! and kept within sensible limits here before anything uses it.
-use crate::config::{Config, Edge, DEFAULT_THEME};
+use crate::config::{Config, Edge, Fit, DEFAULT_THEME};
 use crate::desktop::color;
 use serde_json::Value;
 
@@ -23,6 +23,14 @@ fn alpha(rgba: &Value, a: f64) -> Option<Value> {
     let p: Vec<f64> = s.split(',').map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
     (p.len() == 4).then(|| format!("rgba({}, {}, {}, {a:.2})", p[0], p[1], p[2]).into())
 }
+pub fn fit(s: &str) -> Option<Fit> {
+    match s {
+        "fill" => Some(Fit::Fill),
+        "inset" => Some(Fit::Inset),
+        "bare" => Some(Fit::Bare),
+        _ => None,
+    }
+}
 /// "#rrggbb" with a see-through part.
 fn rgba(hex: &str, a: f64) -> Option<Value> {
     let h = color(hex)?;
@@ -41,6 +49,8 @@ pub fn set(c: &mut Config, t: &mut Value, name: &str, v: &Value) -> Option<After
     let edge = || match v.as_str()? {
         "top" => Some(Edge::Top),
         "bottom" => Some(Edge::Bottom),
+        "left" => Some(Edge::Left),
+        "right" => Some(Edge::Right),
         _ => None,
     };
     if let Some(n) = name.strip_prefix("sound.") {
@@ -53,6 +63,7 @@ pub fn set(c: &mut Config, t: &mut Value, name: &str, v: &Value) -> Option<After
     match name {
         // desktop
         "icon_size" => c.desktop.icon_size = num(48.0, 200.0)?,
+        "fit" => c.desktop.fit = fit(v.as_str()?)?,
         "labels" => c.desktop.labels = v.as_bool()?,
         "one_click" => c.desktop.one_click = v.as_bool()?,
         "tiles" => c.desktop.show = v.as_bool()?,
@@ -127,13 +138,13 @@ fn theme(t: &mut Value, name: &str, v: &Value) -> Option<()> {
             t["glass"]["tint"] = fade(&t["glass"]["tint"], &d["glass"]["tint"], a)?;
             t["glass"]["tint_hover"] = fade(&t["glass"]["tint_hover"], &d["glass"]["tint_hover"], a + 0.09)?;
         }
-        "edge" => t["glass"]["edge"] = fade(&t["glass"]["edge"], &d["glass"]["edge"], num(0.0, 0.6)?)?,
+        "edge" => t["glass"]["edge"] = fade(&t["glass"]["edge"], &d["glass"]["edge"], num(0.0, 1.0)?)?,
         "blur" => t["glass"]["blur"] = num(0.0, 60.0)?.into(),
-        "saturation" => t["glass"]["saturation"] = num(50.0, 260.0)?.into(),
+        "saturation" => t["glass"]["saturation"] = num(0.0, 300.0)?.into(),
         "radius" => t["glass"]["radius"] = num(0.0, 20.0)?.into(),
         "panel_tint" => t["panel"]["tint"] = fade(&t["panel"]["tint"], &d["panel"]["tint"], num(0.0, 0.95)?)?,
         "panel_radius" => t["panel"]["radius"] = num(0.0, 44.0)?.into(),
-        "shadow" => t["panel"]["shadow"] = format!("0 12px 28px rgba(0, 0, 0, {:.2})", num(0.0, 0.8)?).into(),
+        "shadow" => t["panel"]["shadow"] = format!("0 12px 30px rgba(0, 0, 0, {:.2})", num(0.0, 1.0)?).into(),
         "background.color" => t["background"]["color"] = color(v.as_str()?)?.into(),
         "background.animate" => t["background"]["animate"] = v.as_bool()?.into(),
         // A bigger number is quicker.
@@ -205,7 +216,11 @@ mod tests {
         let (mut c, mut t) = fresh();
         let mut go = |n: &str, v: Value| set(&mut c, &mut t, n, &v);
         assert_eq!(go("dock.icon_size", json!(9000)), Some(After { relayout: true, ..Default::default() }));
-        assert_eq!(go("bar.edge", json!("left")), None);
+        assert_eq!(go("bar.edge", json!("middle")), None);
+        for e in ["left", "right", "bottom", "top"] {
+            assert!(go("bar.edge", json!(e)).unwrap().relayout && go("dock.edge", json!(e)).unwrap().relayout);
+        }
+        assert!(go("fit", json!("bare")).is_some() && go("fit", json!("huge")).is_none());
         assert_eq!(go("wallpaper", json!("sometimes")), None);
         assert_eq!(go("search_url", json!("file:///c:/x")), None);
         assert_eq!(go("theme.font", json!("x'; } body { color: red")), None);

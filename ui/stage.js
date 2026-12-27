@@ -11,7 +11,7 @@ function buildStage() {
   S = {
     nav, back: el("div", "dimmer"), track: el("div", "track"),
     // start
-    pinned: el("div", "appgrid"), all: el("div", "appgrid"), power: el("div", "power"),
+    power: el("div", "power"),
     // search
     q: label(el("input", ""), "Search apps, files and settings"), out: el("div", "results"),
     // tasks
@@ -21,10 +21,7 @@ function buildStage() {
   S.tq.placeholder = "Filter";
   for (const i of [S.q, S.tq]) { i.type = "text"; i.spellcheck = false; i.autocomplete = "off"; }
 
-  const start = el("section", "page start", el("div", "sheet glass",
-    button("find", "Search", () => go("search"), svg("search"), el("span", "", "Type to search")),
-    el("div", "scroll", el("h3", "", "Pinned"), S.pinned, el("h3", "", "All apps"), S.all),
-    el("footer", "", el("span", "user", el("b", "", (user[0] || "F").toUpperCase()), user), S.power)));
+  const start = appsPage(S.power);
   const search = el("section", "page search", el("label", "searchbox glass", svg("search"), S.q), S.out);
   const head = el("div", "thead", ...[["name", "Name"], ["cpu", "CPU"], ["mem", "Memory"]].map(([k, t]) => {
     const b = button("", "Sort by " + t, () => { stage.sort = k; drawTasks(); }, t);
@@ -72,26 +69,6 @@ const launchTile = (id, name, fn) => {
   b.onclick = fn;
   return b;
 };
-let allNames = "";
-async function drawStart() {
-  S.pinned.replaceChildren(...apps.items.filter(i => i.pinned).map(i => launchTile(i.id, i.name, () => { invoke("launch_app", { id: i.id }); leave(); })));
-  const list = await invoke("all_apps"), key = list.map(a => a.id).join();
-  if (key === allNames) return;
-  allNames = key;
-  // Icons load as they scroll into view, so hundreds of apps cost nothing up front.
-  const io = new IntersectionObserver(es => es.forEach(e => {
-    if (!e.isIntersecting) return;
-    io.unobserve(e.target);
-    e.target.firstChild.replaceWith(appIcon(e.target.app.id, e.target.app.name));
-  }), { root: $(".start .scroll"), rootMargin: "240px" });
-  S.all.replaceChildren(...list.map(a => {
-    const b = label(el("button", "tileapp", el("b", "ico", (a.name[0] || "?").toUpperCase()), el("span", "", a.name)), a.name);
-    b.app = a;
-    b.onclick = () => invoke("open_result", { id: a.id });
-    io.observe(b);
-    return b;
-  }));
-}
 function drawPower() {
   // Restart, shut down and sign out close your work, so they take a second click.
   const items = [["lock", "Lock"], ["moon", "Sleep", "sleep"], ["out", "Sign out", "signout"], ["restart", "Restart"], ["power", "Shut down", "shutdown"]];
@@ -250,7 +227,6 @@ function checkUp(page) {
 
 VIEWS.stage = {
   draw() { if (!S) buildStage(); if (stage.open && stage.page === "settings") previewSync(); },
-  apps() { if (stage.open && stage.page === "start") drawStart(); },
   vitals() {
     netHist.push(vitals.down); if (netHist.length > 40) netHist.shift();
     if (stage.open && stage.page === "tasks") drawCards();

@@ -2,7 +2,7 @@
 // The Settings page, and the short intro shown the first time Frosty starts.
 const HEAR = [["hover", "Hover"], ["tap", "Click"], ["open", "Open"], ["slide", "Slide"], ["drop", "Drop"], ["done", "Finished"]];
 // ---------- controls ----------
-const put = (name, value, keep = true) => invoke("set_option", { name, value, keep }).catch(e => { note("setting " + name + ": " + e); sound("no"); });
+const put = (name, value, keep = true) => invoke("set_option", { name, value, keep }).then(() => pvFocus(name, value)).catch(e => { note("setting " + name + ": " + e); sound("no"); });
 const words = (text, hint) => el("span", "words", el("em", "", text), hint && el("small", "", hint));
 const part = (title, ...kids) => el("section", "part", title && el("h3", "", title), ...kids);
 /** A line with its name on the left and whatever changes it on the right. */
@@ -49,7 +49,7 @@ function resetTab(id) {
 const pct = v => Math.round(v * 100) + "%", px = v => v + " px", secs2 = v => (v / 1000).toFixed(2) + " s";
 const fadeOf = c => +(/,\s*([\d.]+)\s*\)\s*$/.exec(c)?.[1] ?? 0);
 const hexOf = c => c.startsWith("#") ? c.slice(0, 7) : "#" + (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(n => Math.round(n).toString(16).padStart(2, "0")).join("");
-const EDGES = [["top", "Top"], ["bottom", "Bottom"]];
+const EDGES = [["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]];
 
 // ---------- tabs ----------
 const FONTS = ["Segoe UI Variable Display", "Bahnschrift", "Calibri", "Candara", "Corbel", "Trebuchet MS", "Georgia", "Consolas"];
@@ -78,17 +78,17 @@ function lookTab() {
       colorLine("Warm color", "Warnings and busy numbers", "theme.warm", hexOf(theme.warm))),
     fontPart(),
     part("Glass",
-      slide("Frost", "How milky the glass is", "theme.glass", fadeOf(g.tint), [0, .4, .01], pct),
-      slide("Edge light", "The glow along the top edge", "theme.edge", fadeOf(g.edge), [0, .6, .01], pct),
-      slide("Menu blur", "", "theme.blur", g.blur, [0, 60, 1]),
-      slide("Menu color", "How much wallpaper color comes through", "theme.saturation", g.saturation, [50, 260, 5], v => v + "%"),
+      slide("Glass brightness", "Buttons, bars and pages", "theme.glass", fadeOf(g.tint), [0, .4, .01], pct),
+      slide("Edge light", "The glow along the top of bars, menus and tiles", "theme.edge", fadeOf(g.edge), [0, 1, .01], pct),
+      slide("Menu frost", "From clear glass to fully frosted", "theme.blur", Math.min(26, g.blur), [0, 26, 1], v => pct(v / 26)),
+      slide("Menu color", "How much wallpaper color comes through", "theme.saturation", g.saturation, [0, 300, 5], v => v + "%"),
       slide("Menu darkness", "", "theme.panel_tint", fadeOf(p.tint), [0, .95, .01], pct),
       slide("Page dimming", "Behind Start, Files and this page", "theme.stage_dim", theme.stage_dim, [0, .9, .01], pct)),
     part("Shape",
       slide("Bar corners", "", "theme.radius", g.radius, [0, 20, 1], px),
       slide("Menu corners", "Pages follow along", "theme.panel_radius", p.radius, [0, 44, 1], px),
-      slide("Menu shadow", "", "theme.shadow", fadeOf(p.shadow), [0, .8, .01], pct)),
-    part("Motion", pickOne("Animation speed", "", [[0, "Off"], [.6, "Calm"], [1, "Normal"], [1.6, "Quick"]], theme.motion, v => put("theme.motion", v))),
+      slide("Menu shadow", "", "theme.shadow", fadeOf(p.shadow), [0, 1, .01], pct)),
+    part("Motion", pickOne("Animation speed", "Everything that moves follows it", [[0, "Off"], [.6, "Calm"], [1, "Normal"], [1.6, "Quick"]], theme.motion, v => put("theme.motion", v))),
     later("Light and dark", "Color from your wallpaper", "Save and share themes"), resetTab("look"),
   ];
 }
@@ -96,7 +96,7 @@ function lookTab() {
 const PARTS = { menu: "Snowflake", search: "Search", title: "Window title", vitals: "Stats and music", clock: "Clock", tray: "Quick panel" };
 /** Drag the bar's pieces between left, middle, right and off. Arrow keys work too. */
 function partsEditor() {
-  const zones = [["left", "Left"], ["center", "Middle"], ["right", "Right"], ["off", "Not shown"]], box = el("div", "zones");
+  const tall = isSide(cfg.bar.edge), zones = [["left", tall ? "Top" : "Left"], ["center", "Middle"], ["right", tall ? "Bottom" : "Right"], ["off", "Not shown"]], box = el("div", "zones");
   const used = [...cfg.bar.left, ...cfg.bar.center, ...cfg.bar.right];
   const at = { left: cfg.bar.left, center: cfg.bar.center, right: cfg.bar.right, off: Object.keys(PARTS).filter(k => !used.includes(k)) };
   const spots = {};
@@ -157,15 +157,15 @@ function barsTab() {
   return [
     part("What's on the bar", el("p", "hint", "Drag these where you want them."), partsEditor()),
     part("Bar",
-      pickOne("Screen edge", "", EDGES, b.edge, v => put("bar.edge", v)),
+      pickOne("Side of the screen", "", EDGES, b.edge, async v => { await put("bar.edge", v); settingsTab(); }),
       sw("Hide until needed", "Off keeps it on screen, above your apps", b.auto_hide, v => put("bar.auto_hide", v)),
-      slide("Height", "", "bar.height", b.height, [48, 110, 1], px),
+      slide("Size", "The bar and everything on it", "bar.height", b.height, [48, 110, 1], px),
       slide("Space between boxes", "", "theme.gap", theme.gap, [0, 30, 1], px),
       slide("Space at the ends", "", "theme.margin", theme.margin, [0, 60, 1], px),
       slide("Appears after", "How long the mouse rests on the edge", "bar.show_ms", b.show_ms, [0, 1000, 10], secs2),
       slide("Leaves after", "", "bar.hide_ms", b.hide_ms, [50, 3000, 50], secs2)),
     part("Dock",
-      pickOne("Screen edge", "", EDGES, d.edge, v => put("dock.edge", v)),
+      pickOne("Side of the screen", "", EDGES, d.edge, v => put("dock.edge", v)),
       sw("Hide until needed", "", d.auto_hide, v => put("dock.auto_hide", v)),
       slide("Icon size", "", "dock.icon_size", d.icon_size, [24, 110, 2], px),
       slide("Growth", "How much icons swell under the mouse", "dock.magnify", d.magnify, [1, 2, .05], pct),
@@ -179,12 +179,16 @@ function deskTab() {
   return [
     part("Tiles",
       sw("Show tiles", "", d.show, v => put("tiles", v)),
-      slide("Size", "", "icon_size", d.icon_size, [48, 200, 4], px),
+      slide("Icon size", "Medium icons. Small is half of it, Large a bit over double", "icon_size", d.icon_size, ICON_RANGE, px),
+      pickOne("Pictures", "How they sit on their button", FITS, d.fit || "fill", v => put("fit", v)),
+      line("Match every icon", "Clears sizes and pictures you set on single icons", button("chip", "Match every icon", e => { invoke("tile_match"); sound("done"); }, "Match all")),
       sw("Names", "", d.labels, v => put("labels", v)),
       sw("Open with one click", "Instead of two", d.one_click, v => put("one_click", v)),
       line("Tidy up", "Line everything up again", button("chip", "Tidy up", () => { invoke("tidy"); sound("done"); }, "Tidy up"))),
+    part("Widgets", el("p", "hint", "Click one to put it on your main screen. You can also right-click the desktop."),
+      el("div", "tags", ...Object.entries(WIDGETS).map(([k, w]) => button("chip", "Add " + w.name, () => { invoke("widget_add", { kind: k }); sound("make"); }, svg(w.icon), w.name)))),
     part("On the desktop", sw("Big clock and date", "In the middle of every screen", cfg.home_clock, v => put("home_clock", v))),
-    later("Tile shapes", "Free placement", "Widgets"), resetTab("desk"),
+    later("Tile shapes", "More widgets"), resetTab("desk"),
   ];
 }
 
@@ -200,7 +204,7 @@ function wallTab() {
     g.style.background = `conic-gradient(${[...list, list[0]].join(", ")})`;
     glows.append(button("chip", name + " colors", () => { send([...list], true); drawDots([...list]); }, g, name));
   }
-  const now = !b.animate ? 0 : b.speed ?? 1;
+  const speeds = [1, 2.5, 6], now = !b.animate ? 0 : speeds.reduce((a, v) => Math.abs(v - (b.speed ?? 1)) < Math.abs(a - (b.speed ?? 1)) ? v : a);
   return [
     part("Live wallpaper",
       pickOne("Show the desktop wallpaper", "Auto shows it while Wallpaper Engine is running", [["auto", "Auto"], ["always", "Always"], ["never", "Never"]], cfg.wallpaper, v => put("wallpaper", v)),
@@ -208,7 +212,7 @@ function wallTab() {
     part("Frosty's own background", el("p", "hint", "Seen whenever the desktop wallpaper isn't."), glows,
       line("Glows", "Pick each one yourself", dots),
       colorLine("Backdrop", "", "theme.background.color", hexOf(b.color)),
-      pickOne("Movement", "", [[0, "Still"], [.5, "Slow"], [1, "Calm"], [3, "Lively"]], now, async v => { await put("theme.background.animate", v > 0); if (v) put("theme.background.speed", v); })),
+      pickOne("Movement", "", [[0, "Still"], [1, "Calm"], [2.5, "Flowing"], [6, "Lively"]], now, async v => { await put("theme.background.animate", v > 0); if (v) put("theme.background.speed", v); })),
     later("Dim or blur", "Your own picture for each monitor"), resetTab("wall"),
   ];
 }
@@ -242,7 +246,7 @@ function generalTab() {
       sw("Date on the bar", "", cfg.clock_date, v => put("clock_date", v))),
     part("Windows",
       sw("Windows key opens Frosty", "Off gives it back to Windows", cfg.win_key, v => put("win_key", v)),
-      sw("App icons in the quick panel", "Changes the next time Frosty starts", cfg.tray_icons, v => put("tray_icons", v))),
+      sw("App icons in the quick panel", "", cfg.tray_icons, v => put("tray_icons", v))),
     part("Help", button("row set", "Show the intro again", () => showIntro(), words("Show the intro again", "The few gestures Frosty uses"), svg("chev"))),
     later("Start with Windows", "Your own shortcuts", "Hot corners"),
   ];
@@ -290,7 +294,7 @@ async function settingsTab(id = prefs.tab) {
   kids.forEach((k, i) => k.style.setProperty("--i", Math.min(i, 8)));
   prefs.body.replaceChildren(...kids);
   prefs.body.scrollTop = same ? top : 0;
-  if (!same) pv.back = null;
+  if (!same) pvCalm();
   // Nothing to see for these.
   prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more"].includes(id));
   previewSync(id);
@@ -321,14 +325,15 @@ function soundTab() {
 }
 
 // ---------- the intro ----------
-const scene = (cls, ...kids) => el("div", "mini " + cls, el("i", "mtop"), el("i", "mdock", el("b"), el("b"), el("b"), el("b")), ...kids, el("i", "mcur"));
+const scene = (cls, ...kids) => el("div", "scene " + cls, el("i", "mtop"), el("i", "mdock", el("b"), el("b"), el("b"), el("b")), ...kids, el("i", "mcur"));
+const WHERE = { top: "at the top", bottom: "at the bottom", left: "on the left", right: "on the right" }, EDGE_WORD = { top: "very top", bottom: "very bottom", left: "left", right: "right" };
 const STEPS = [
-  ["Welcome to Frosty", "Your desktop, but calmer. Four quick things and you're ready.", () => el("div", "mini hello", svg("frost"))],
-  ["The dock is at the bottom", "Push the mouse to the very bottom of the screen. Your apps float up, and leave again when you move away.", () => scene("low")],
-  ["The bar is at the top", "Rest the mouse at the very top for the clock, music, Wi-Fi and how hard your PC is working.", () => scene("high")],
-  ["Tap the Windows key", "It opens Start. Just start typing to search your apps, files and settings.", () => scene("key", el("i", "mstart"), el("i", "mkey", svg("frost")))],
-  ["Right-click the desktop", "Make folders with your own colors and pictures, then drag them anywhere. Right-click a tile to change it.", () => scene("desk", el("i", "mtile"), el("i", "mtile two"), el("i", "mmenu"))],
-  ["The snowflake has the rest", "Settings, updates and closing Frosty are all in there, at the left end of the top bar. If anything ever gets stuck, press Ctrl+Alt+Shift+F to get your normal desktop back.", () => scene("flake", el("i", "mflake", svg("frost")), el("i", "mmenu"))],
+  ["Welcome to Frosty", "Your desktop, but calmer. Four quick things and you're ready.", () => el("div", "scene hello", svg("frost"))],
+  [() => `The dock is ${WHERE[cfg.dock.edge]}`, () => `Push the mouse to the ${EDGE_WORD[cfg.dock.edge]} edge of the screen. Your apps float in, and leave again when you move away.`, () => scene("low e-" + cfg.dock.edge)],
+  [() => `The bar is ${WHERE[cfg.bar.edge]}`, () => `Rest the mouse on the ${EDGE_WORD[cfg.bar.edge]} edge for the clock, music, Wi-Fi and how hard your PC is working.`, () => scene("high e-" + cfg.bar.edge)],
+  ["Tap the Windows key", "It opens your apps. Or just start typing to find any app, file or setting.", () => scene("key", el("i", "mstart"), el("i", "mkey", svg("frost")))],
+  ["Right-click the desktop", "Make folders with your own pictures, add notes and other widgets, and drag them anywhere. Right-click one to change it.", () => scene("desk", el("i", "mtile"), el("i", "mtile two"), el("i", "mmenu"))],
+  ["The snowflake has the rest", "Settings, updates and closing Frosty are all in there, at the start of the bar. If anything ever gets stuck, press Ctrl+Alt+Shift+F to get your normal desktop back.", () => scene("flake", el("i", "mflake", svg("frost")), el("i", "mmenu"))],
 ];
 let introAt = 0;
 function introSheet() {
@@ -347,7 +352,7 @@ function showIntro() {
 }
 function introStep(by) {
   introAt = Math.max(0, Math.min(STEPS.length - 1, introAt + by));
-  const [title, text, art] = STEPS[introAt], last = introAt === STEPS.length - 1;
+  const said = v => typeof v === "function" ? v() : v, [title, text, art] = STEPS[introAt], last = introAt === STEPS.length - 1;
   if (by) sound("slide");
   const next = button("chip go", last ? "Finish" : "Next", () => (last ? leave() : introStep(1)), last ? "Start using Frosty" : introAt ? "Next" : "Show me");
   next.dataset.quiet = "";
@@ -355,5 +360,5 @@ function introStep(by) {
   back.dataset.quiet = "";
   const dots = el("div", "steps", ...STEPS.map((_, i) => el("i", i === introAt ? "on" : "")));
   label(dots, `Step ${introAt + 1} of ${STEPS.length}`).setAttribute("role", "img");
-  S.intro.replaceChildren(art(), el("h2", "", title), el("p", "", text), dots, el("div", "foot", back, next));
+  S.intro.replaceChildren(art(), el("h2", "", said(title)), el("p", "", said(text)), dots, el("div", "foot", back, next));
 }

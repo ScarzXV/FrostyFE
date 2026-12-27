@@ -1,5 +1,5 @@
 "use strict";
-// The Files page: the inside of your Frosty folders, and any real folder too.
+// The Files page, the inside of your Frosty folders, and any real folder too. The Apps page uses the same tiles.
 const files = { path: "", data: null, sel: null, asked: 0, tiles: new Map() };
 let F = null;
 function filesPage() {
@@ -14,7 +14,7 @@ function filesPage() {
 }
 function choose(t) {
   files.sel = t;
-  for (const o of files.tiles.values()) o.classList.toggle("sel", o === t);
+  for (const o of [...files.tiles.values(), ...quick.tiles.values()]) o.classList.toggle("sel", o === t);
 }
 function upOne() {
   const c = files.data?.crumbs;
@@ -23,6 +23,7 @@ function upOne() {
 const enter = t => {
   if (t.item.kind !== "folder") return openItem(t.item, t);
   sound("slide");
+  if (stage.page !== "files") { files.path = t.item.open || t.item.path; return go("files"); }
   return goFolder(t.item.open || t.item.path);
 };
 async function goFolder(path) {
@@ -37,6 +38,7 @@ async function goFolder(path) {
   if (n !== files.asked) return;
   const moved = files.data?.path !== d.path;
   files.path = d.path;
+  F.grid.dataset.path = d.path;
   files.data = d;
   F.say.hidden = !!d.items.length && d.total === d.items.length;
   F.say.textContent = !d.items.length ? (d.ours ? "Nothing in here yet. Right-click to add apps, files or folders." : "Nothing in here yet.") : `Showing the first ${d.items.length} of ${d.total}.`;
@@ -71,7 +73,7 @@ const near = new IntersectionObserver(es => es.forEach(e => {
   e.target.sig = "";
   dressTile(e.target, e.target.item);
 }), { rootMargin: "300px" });
-function fileTile(it) {
+function fileTile(it, oneClick) {
   const t = el("div", "tile-fs", el("div", "face", el("b", "ico", (it.name[0] || "?").toUpperCase())), el("div", "name", it.name));
   t.sig = [it.icon, it.kind, it.name].join();
   dressTile(t, it);
@@ -82,7 +84,7 @@ function fileTile(it) {
     if (t.moved) { t.moved = false; return; }
     const now = performance.now();
     choose(t);
-    if (cfg.desktop.one_click || now - last < 420) { last = 0; enter(t); } else last = now;
+    if (oneClick || cfg.desktop.one_click || now - last < 420) { last = 0; enter(t); } else last = now;
   };
   t.oncontextmenu = () => { choose(t); itemMenu(t.item); };
   return t;
@@ -94,7 +96,7 @@ function sorts(t) {
     t.moved = false;
     if (e.button !== 0 || !isOurs(t.item.path)) return;
     const b = t.getBoundingClientRect();
-    g = { x: e.clientX, y: e.clientY, dx: e.clientX - b.left, dy: e.clientY - b.top, w: b.width };
+    g = { x: e.clientX, y: e.clientY, dx: e.clientX - b.left, dy: e.clientY - b.top, w: b.width, grid: t.parentNode };
     // On the window, because the tile itself changes place while it's held.
     addEventListener("pointermove", moving);
     addEventListener("pointerup", end);
@@ -110,12 +112,12 @@ function sorts(t) {
       g.ghost = t.cloneNode(true);
       g.ghost.classList.add("drag", "carried");
       g.ghost.style.width = g.w + "px";
-      F.grid.closest(".sheet").append(g.ghost);
+      g.grid.closest(".sheet").append(g.ghost);
       t.classList.add("hole");
     }
-    const box = F.grid.closest(".sheet").getBoundingClientRect();
+    const box = g.grid.closest(".sheet").getBoundingClientRect();
     g.ghost.style.transform = `translate(${e.clientX - g.dx - box.left}px, ${e.clientY - g.dy - box.top}px)`;
-    const over = [...F.grid.children].find(o => {
+    const over = [...g.grid.children].find(o => {
       if (o === t) return false;
       const b = o.getBoundingClientRect();
       return e.clientX > b.left && e.clientX < b.right && e.clientY > b.top && e.clientY < b.bottom;
@@ -126,7 +128,7 @@ function sorts(t) {
     const b = over.getBoundingClientRect(), mid = Math.abs(e.clientX - b.left - b.width / 2) < b.width * .24;
     if (mid && over.item.type === "folder") { g.into = over; over.classList.add("take"); return; }
     const spot = e.clientX > b.left + b.width / 2 ? over.nextSibling : over;
-    if (spot !== t && spot !== t.nextSibling) glide(() => F.grid.insertBefore(t, spot));
+    if (spot !== t && spot !== t.nextSibling) glide(g.grid, () => g.grid.insertBefore(t, spot));
   };
   const end = async () => {
     const h = g;
@@ -141,12 +143,12 @@ function sorts(t) {
     t.classList.remove("hole");
     h.into?.classList.remove("take");
     if (h.into) return invoke("tile_move", { path: t.item.path, parent: h.into.item.path });
-    await invoke("tile_order", { parent: files.data.path, ids: [...F.grid.children].map(o => o.item.path) });
+    await invoke("tile_order", { parent: h.grid.dataset.path, ids: [...h.grid.children].map(o => o.item.path) });
   };
 }
 /** Moves tiles to their new spots smoothly instead of jumping. */
-function glide(change) {
-  const was = new Map([...F.grid.children].map(o => [o, o.getBoundingClientRect()]));
+function glide(grid, change) {
+  const was = new Map([...grid.children].map(o => [o, o.getBoundingClientRect()]));
   change();
   if (calm.matches) return;
   for (const [o, a] of was) {
@@ -168,7 +170,43 @@ function filesKey(e) {
   choose(order[to]);
   order[to].scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
+
+// ---------- the Apps page: what you put there, and nothing else ----------
+const QUICK = "frosty:apps", quick = { tiles: new Map(), grid: null, none: null, asked: 0 };
+function appsPage(power) {
+  const add = () => invoke("open_panel", { kind: "desk", id: QUICK, x: 0 });
+  quick.grid = el("div", "fgrid");
+  quick.grid.dataset.path = QUICK;
+  quick.none = el("div", "nothing", svg("apps"), el("h2", "", "Your apps go here"), el("p", "", "Add the ones you open most. Right-click any of them for a new name, picture or color."),
+    button("chip go", "Add apps", () => invoke("open_panel", { kind: "apps", id: QUICK, x: 0 }), svg("plus"), "Add apps"));
+  quick.grid.onpointerdown = e => { if (e.target === quick.grid) choose(null); };
+  quick.grid.oncontextmenu = quick.none.oncontextmenu = e => { if (!e.target.closest(".tile-fs")) add(); };
+  return el("section", "page start", el("div", "sheet glass",
+    el("header", "fhead", el("h2", "", "Apps"), button("chip", "Add", add, svg("plus"), el("span", "", "Add"))),
+    el("div", "scroll", quick.none, quick.grid),
+    el("footer", "", el("span", "user", el("b", "", (user[0] || "F").toUpperCase()), user), power)));
+}
+async function drawStart() {
+  const n = ++quick.asked, d = await invoke("browse", { path: QUICK }).catch(e => note("apps: " + e));
+  if (!d || n !== quick.asked) return;
+  const live = new Set(d.items.map(i => i.path));
+  for (const [p, t] of quick.tiles) if (!live.has(p)) { t.remove(); quick.tiles.delete(p); }
+  d.items.forEach((it, i) => {
+    let t = quick.tiles.get(it.path);
+    if (!t) {
+      t = fileTile(it, true);
+      t.style.setProperty("--i", Math.min(i, 20));
+      quick.tiles.set(it.path, t);
+    } else dressTile(t, it);
+    if (quick.grid.children[i] !== t) quick.grid.insertBefore(t, quick.grid.children[i] || null);
+  });
+  quick.none.hidden = !!d.items.length;
+  quick.grid.hidden = !d.items.length;
+}
 if (kind === "stage") {
   me.listen("goto", e => { files.path = e.payload; if (F && stage.open && stage.page === "files") goFolder(files.path); });
-  me.listen("files", () => { if (F && stage.open && stage.page === "files" && files.data) goFolder(files.data.path); });
+  me.listen("files", () => {
+    if (S && stage.open && stage.page === "start") drawStart();
+    if (F && stage.open && stage.page === "files" && files.data) goFolder(files.data.path);
+  });
 }

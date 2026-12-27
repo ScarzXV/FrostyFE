@@ -12,14 +12,18 @@ For 64-bit Windows 10 and 11.
   Tiles are links: removing one never touches the app or file.
 - **Move things:** drag tiles around the grid and across monitors. Dropping one on another trades
   places; dropping on a folder puts it inside. Inside a folder, drag to reorder.
-- **Right-click a tile** to rename it, or change its picture, color or size.
+- **Right-click a tile** to rename it, or change its picture, color or size. Pictures can fill the
+  button, sit on it, or drop the button altogether ("Picture only").
+- **Widgets:** right-click the desktop > Add a widget. Notes, to-do list, calculator, timer, clock,
+  PC stats and now playing. Click one to type in it, right-click it for its size and color.
 - **Right-click empty desktop** also has icon size, theme color, names and one-click open.
 - **Files:** your Frosty folders, plus your real ones in the sidebar. Rename, delete and new folder
   on real files there change the real thing. Backspace goes up, F2 renames.
-- **Top bar:** rest the mouse on the very top of the screen. It leaves when the mouse does, and
+- **Bar:** rest the mouse on the very top of the screen. It leaves when the mouse does, and
   while it's away apps have the whole screen. It never comes out over a fullscreen game.
 - **Dock:** push the mouse to the very bottom of the screen. It hides again when you leave.
-- **Start:** tap the Windows key. Start typing to glide over to Search.
+- Both can live on any side of the screen: Settings > Bar and dock.
+- **Apps:** tap the Windows key. Only what you add is on it. Start typing to glide over to Search.
 - **Tasks:** click the CPU / memory / graphics numbers in the top bar.
 - **Clean up** (in Tasks): closes your apps but keeps Discord, games, Wallpaper Engine and Frosty.
   You see the list first and can untick anything; it remembers. Apps are asked to close, never
@@ -75,15 +79,15 @@ Both files are in `%APPDATA%\FrostyFE` and reload as soon as you save.
 
 - `wallpaper`: `auto` shows Wallpaper Engine when it's running, `always` shows whatever
   wallpaper you have, `never` uses the theme's own background
-- `bar`: `auto_hide` (`false` keeps it out, with a strip reserved), `show_ms`, `hide_ms`, `edge`, `height`, and the boxes in `left`, `center`, `right`
+- `bar`: `auto_hide` (`false` keeps it out, with a strip reserved), `show_ms`, `hide_ms`, `edge` (`top`, `bottom`, `left` or `right`), `height`, and the boxes in `left`, `center`, `right`
   (`menu`, `search`, `vitals`, `title`, `clock`, `tray`)
 - `dock`: `edge`, `icon_size`, `auto_hide`, `hide_ms`, `magnify`
-- `desktop`: `show`, `icon_size`, `labels`, `one_click`
+- `desktop`: `show`, `icon_size`, `fit` (`fill`, `inset` or `bare`), `labels`, `one_click`
 - `accent`: your own highlight color, such as `"#b08cff"`, over the theme's
 - `home_clock`, `clock_date`: the big desktop clock, and the date in the bar (both off)
 - `win_key`: set to `false` to keep the Windows Start menu on the Windows key (applies right
   away)
-- `tray_icons`: set to `false` to leave app tray icons to Windows (needs a restart of Frosty)
+- `tray_icons`: set to `false` to leave app tray icons to Windows
 - `search_folders`: extra folders to search. Your user folders and other drives are included.
 
 `themes\frosty-dark.json` is the look. Copy it under a new name, then set `theme` in
@@ -118,6 +122,7 @@ then on GitHub choose **Actions > Release > Run workflow**. It builds the instal
 - `src/desktop.rs` tiles, the grid, Files, and every change to real files
 - `src/log.rs` the event log
 - `src/update.rs` updates
+- `ui/widgets.js` the desktop widgets
 - `ui/sound.js` the interface sounds, played live from a few notes
 - `ui/settings.js` the Settings page and the intro
 - `ui/preview.js` the live test desktop on the Settings page

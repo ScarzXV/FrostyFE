@@ -354,6 +354,11 @@ fn ask_again(to: HWND) {
     }
 }
 
+/// Starts collecting icons, once. Safe to call again.
+pub fn start(app: &AppHandle) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| spawn(Some(app.clone())));
+}
 pub fn spawn(app: Option<AppHandle>) {
     *APP.lock().unwrap() = app;
     std::thread::spawn(|| unsafe {
