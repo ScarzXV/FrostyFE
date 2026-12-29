@@ -176,10 +176,23 @@ pub struct Games {
     pub come_back: bool,
     /// Pictures in the slices lean gently as you move through them.
     pub drift: bool,
+    /// Cards tip toward the mouse or stick.
+    pub tilt: bool,
+    /// How far the cards lean over, in degrees.
+    pub slant: f64,
+    /// Width and name size, in percent of the usual.
+    pub width: f64,
+    pub name: f64,
+    pub gap: f64,
+    pub round: f64,
+    /// How much bigger the chosen card is, in percent.
+    pub grow: f64,
+    pub music: bool,
+    pub music_volume: f64,
 }
 impl Default for Games {
     fn default() -> Self {
-        Games { come_back: true, drift: true }
+        Games { come_back: true, drift: true, tilt: true, slant: 9.0, width: 100.0, name: 100.0, gap: 14.0, round: 30.0, grow: 12.0, music: true, music_volume: 35.0 }
     }
 }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

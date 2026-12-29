@@ -24,7 +24,7 @@ For 64-bit Windows 10 and 11.
 - **Dock:** push the mouse to the very bottom of the screen. It hides again when you leave.
 - Both can live on any side of the screen: Settings > Bar and dock.
 - **Apps:** tap the Windows key. Only what you add is on it. Start typing to glide over to Search.
-- **Games:** Frosty Launcher. Every store and console is a slice; open one for its games. Add folders
+- **Games:** Frosty Launcher. Every store and console is a slanted card; open one for its games. The dice pick a game for you, and it can play your own music. Settings > Games changes how the cards look. Add folders
   or single games inside, and right-click anything for its options. Settings > Games has artwork
   and RetroAchievements.
 - **Controllers** work on every page. The PS or Xbox button opens the launcher.

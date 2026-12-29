@@ -14,6 +14,7 @@ mod layout;
 mod monitors;
 mod options;
 mod pad;
+mod procs;
 mod screens;
 mod search;
 mod stage;
@@ -585,10 +586,25 @@ async fn shelf_file(app: AppHandle, id: String) -> Result<Option<String>, String
     let Some(p) = desktop::choose(&app, "file", "Choose a game") else { return Ok(None) };
     games::add_file(&id, &p).map(Some)
 }
+#[tauri::command]
+async fn music_list(shelf: String) -> Vec<Value> {
+    games::music::list(&shelf)
+}
+/// Lets you choose the launcher's music, or none. True when something changed.
+#[tauri::command]
+async fn music_choose(app: AppHandle, what: String) -> bool {
+    let at = match what.as_str() {
+        "none" => String::new(),
+        "folder" => match desktop::choose(&app, "folder", "Choose a folder of music") { Some(p) => p, None => return false },
+        _ => match desktop::choose(&app, "song", "Choose a song") { Some(p) => p, None => return false },
+    };
+    games::change(|l| l.music = at);
+    true
+}
 /// Lets you choose a picture or a program. None when cancelled.
 #[tauri::command]
 async fn choose_path(app: AppHandle, what: String) -> Option<String> {
-    desktop::choose(&app, &what, if what == "exe" { "Choose a program" } else { "Choose a picture" })
+    desktop::choose(&app, &what, match what.as_str() { "exe" => "Choose a program", "song" => "Choose a song", "folder" => "Choose a folder", _ => "Choose a picture" })
 }
 #[tauri::command]
 async fn games_account(what: String, value: String) -> Result<(), String> {
@@ -741,11 +757,19 @@ fn main() {
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
             pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, tile_match, widget_add, widget_save, update_state, update_now, media_art,
             games_state, games_recent, games_systems, games_allow, games_look, games_unhide, game_info, game_facts, game_trophies, trophies, game_play, game_set, game_remove, game_folder,
-            shelf_set, shelf_new, shelf_open, shelf_folder, shelf_file, choose_path, games_account, ra_link, open_link, pads, pad_light, pad_buzz, pad_point, game_bar
+            shelf_set, shelf_new, shelf_open, shelf_folder, shelf_file, choose_path, music_list, music_choose, games_account, ra_link, open_link, pads, pad_light, pad_buzz, pad_point, game_bar
         ])
         .register_asynchronous_uri_scheme_protocol("art", |_, req, reply| {
             let path = req.uri().path().to_string();
+            let range = req.headers().get("range").and_then(|r| r.to_str().ok()).map(String::from);
             std::thread::spawn(move || {
+                if let Some(id) = path.strip_prefix("/music/") {
+                    let r = tauri::http::Response::builder();
+                    return reply.respond(match games::music::serve(id, range.as_deref()) {
+                        Some(p) => r.status(206).header("Content-Type", p.mime).header("Accept-Ranges", "bytes").header("Content-Range", format!("bytes {}-{}/{}", p.from, p.from + p.body.len() as u64 - 1, p.len)).body(p.body),
+                        None => r.status(404).body(vec![]),
+                    }.unwrap());
+                }
                 let r = tauri::http::Response::builder().header("Access-Control-Allow-Origin", "*");
                 reply.respond(match games::pics::serve(&path) {
                     Some((b, mime)) => r.header("Content-Type", mime).header("Cache-Control", "max-age=31536000, immutable").body(b),

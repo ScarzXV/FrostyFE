@@ -1,11 +1,10 @@
 //! Live numbers for the top bar, media and radio controls, and the Tasks page.
-use crate::{apps, search, system, Shared};
+use crate::{apps, procs, search, system, Shared};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Duration;
-use sysinfo::{Networks, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use tauri::{AppHandle, Emitter, Manager};
 use windows::core::w;
 use windows::Devices::Radios::*;
@@ -221,14 +220,6 @@ pub fn set_radio(wifi: bool, on: bool) -> bool {
 
 // ---------- processes ----------
 
-#[derive(Clone, Debug, Default)]
-pub struct Raw {
-    pub pid: u32,
-    pub name: String,
-    pub exe: String,
-    pub cpu: f32,
-    pub mem: u64,
-}
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Task {
     pub id: String,
@@ -249,11 +240,11 @@ pub fn locked(name: &str) -> bool {
             | "wininit" | "winlogon" | "services" | "lsass" | "lsaiso" | "svchost" | "dwm" | "fontdrvhost" | "frostyfe" | "sihost"
     )
 }
-fn key(r: &Raw) -> String {
+fn key(r: &procs::Proc) -> String {
     format!("exe:{}", if r.exe.is_empty() { r.name.to_lowercase() } else { r.exe.to_lowercase() })
 }
 /// One row per program instead of one per process.
-pub fn group(raw: &[Raw], open: &HashSet<String>, cpus: f32) -> Vec<Task> {
+pub fn group(raw: &[procs::Proc], open: &HashSet<String>, cpus: f32) -> Vec<Task> {
     let mut m: HashMap<String, Task> = HashMap::new();
     for r in raw.iter().filter(|r| r.pid != 0) {
         let k = key(r);
@@ -278,25 +269,9 @@ pub fn group(raw: &[Raw], open: &HashSet<String>, cpus: f32) -> Vec<Task> {
     v
 }
 
-fn processes(sys: &mut System) -> Vec<Raw> {
-    let what = ProcessRefreshKind::nothing().with_cpu().with_memory().with_exe(UpdateKind::OnlyIfNotSet);
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
-    sys.processes()
-        .iter()
-        .map(|(pid, p)| Raw {
-            pid: pid.as_u32(),
-            name: p.name().to_string_lossy().to_string(),
-            exe: p.exe().map(|e| e.to_string_lossy().to_string()).unwrap_or_default(),
-            cpu: p.cpu_usage(),
-            mem: p.memory(),
-        })
-        .collect()
-}
-
 /// Full paths of everything running, lowercase.
 pub fn running() -> HashSet<String> {
-    let Ok(mut s) = System::new() else { return HashSet::new() };
-    processes(&mut s).into_iter().map(|r| r.exe.to_lowercase()).filter(|e| !e.is_empty()).collect()
+    procs::all().into_iter().filter_map(|(pid, _)| apps::exe_path(pid)).map(|e| e.to_lowercase()).collect()
 }
 
 // ---------- the loop ----------
@@ -308,14 +283,14 @@ pub fn spawn(app: AppHandle) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        let (Ok(mut sys), Ok(mut nets)) = (System::new(), Networks::new_with_refreshed_list()) else { return };
+        let mut pc = procs::Watch::default();
         let gpu = Gpu::new();
         let mgr = Manager_::RequestAsync().and_then(|o| o.get()).ok();
         let mut names: HashMap<String, String> = HashMap::new();
         let mut last = Vitals::default();
         let mut stamp = std::time::Instant::now();
         let mut hist: VecDeque<[u32; 3]> = VecDeque::new();
-        sys.refresh_cpu_usage();
+        (pc.cpu(), pc.net());
         loop {
             match rx.recv_timeout(Duration::from_millis(if QUIET.load(Relaxed) && !TASKS.load(Relaxed) { 5000 } else { 1500 })) {
                 Ok(Msg::Media(m)) => {
@@ -326,11 +301,7 @@ pub fn spawn(app: AppHandle) {
                     continue;
                 }
                 Ok(Msg::End(id)) => {
-                    for r in processes(&mut sys).iter().filter(|r| key(r) == id && !locked(&r.name)) {
-                        if let Some(p) = sys.process(sysinfo::Pid::from_u32(r.pid)) {
-                            p.kill();
-                        }
-                    }
+                    pc.processes().iter().filter(|r| key(r) == id && !locked(&r.name)).for_each(|r| procs::end(r.pid));
                     std::thread::sleep(Duration::from_millis(200));
                 }
                 Ok(Msg::Poll) | Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -343,18 +314,12 @@ pub fn spawn(app: AppHandle) {
             if stamp.elapsed() > Duration::from_millis(900) {
                 let secs = stamp.elapsed().as_secs_f64();
                 stamp = std::time::Instant::now();
-                sys.refresh_cpu_usage();
-                sys.refresh_memory();
-                nets.refresh(true);
-                last.cpu = sys.global_cpu_usage().round().min(100.0) as u32;
-                last.ram_used = sys.used_memory();
-                last.ram_total = sys.total_memory();
+                last.cpu = pc.cpu();
+                (last.ram_used, last.ram_total) = procs::memory();
                 last.ram = (last.ram_used * 100 / last.ram_total.max(1)) as u32;
                 last.gpu = gpu.as_ref().and_then(|g| g.read());
-                // Virtual adapters repeat the same traffic, so take the busiest one.
-                let top = |f: fn(&sysinfo::NetworkData) -> u64| (nets.values().map(f).max().unwrap_or(0) as f64 / secs) as u64;
-                last.down = top(|n| n.received());
-                last.up = top(|n| n.transmitted());
+                let (down, up) = pc.net();
+                (last.down, last.up) = ((down as f64 / secs) as u64, (up as f64 / secs) as u64);
                 hist.push_back([last.cpu, last.ram, last.gpu.unwrap_or(0)]);
                 if hist.len() > 60 {
                     hist.pop_front();
@@ -366,9 +331,9 @@ pub fn spawn(app: AppHandle) {
             push(&app, &last);
 
             if TASKS.load(Relaxed) {
-                let raw = processes(&mut sys);
+                let raw = pc.processes();
                 let open: HashSet<String> = app.state::<Shared>().lock().unwrap().open_exes.clone();
-                let mut tasks = group(&raw, &open, sys.cpus().len() as f32);
+                let mut tasks = group(&raw, &open, procs::cores());
                 for t in &mut tasks {
                     let exe = t.id.trim_start_matches("exe:").to_string();
                     if !exe.contains('\\') {
@@ -408,7 +373,7 @@ mod tests {
     }
     #[test]
     fn grouping() {
-        let r = |pid, name: &str, exe: &str, cpu| Raw { pid, name: name.into(), exe: exe.into(), cpu, mem: 10 };
+        let r = |pid, name: &str, exe: &str, cpu| procs::Proc { pid, name: name.into(), exe: exe.into(), cpu, mem: 10 };
         let open = HashSet::from(["c:\\chrome.exe".to_string()]);
         let g = group(&[r(1, "chrome.exe", "C:\\chrome.exe", 80.0), r(2, "chrome.exe", "C:\\Chrome.exe", 40.0), r(4, "System", "", 1.0), r(0, "Idle", "", 700.0)], &open, 8.0);
         assert_eq!(g.len(), 2);

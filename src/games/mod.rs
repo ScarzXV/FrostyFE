@@ -2,6 +2,7 @@
 //! done with them. Kept in library.json, with pictures and descriptions beside it.
 pub mod art;
 pub mod facts;
+pub mod music;
 pub mod net;
 pub mod pics;
 pub mod play;
@@ -101,6 +102,8 @@ pub struct Shelf {
     /// The emulator, or the launcher itself for a shelf you made.
     pub player: String,
     pub args: String,
+    /// A song or a folder of them. Empty plays the launcher's own, "off" plays nothing.
+    pub music: String,
 }
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
@@ -124,6 +127,8 @@ pub struct Library {
     /// Games you took off. A search doesn't bring them back.
     pub gone: Vec<String>,
     pub accounts: Accounts,
+    /// The launcher's own music, a file or a folder.
+    pub music: String,
     pub searched: u64,
 }
 
@@ -272,12 +277,12 @@ pub fn view() -> Value {
             .iter()
             .map(|s| {
                 let y = system(&s.system);
-                json!({ "id": s.id, "name": s.name, "kind": s.kind, "color": s.color, "picture": s.picture, "own": s.own_picture, "hidden": s.hidden, "folders": s.folders, "player": s.player, "args": s.args,
+                json!({ "id": s.id, "name": s.name, "kind": s.kind, "color": s.color, "picture": s.picture, "own": s.own_picture, "hidden": s.hidden, "folders": s.folders, "player": s.player, "args": s.args, "music": s.music,
                         "system": s.system, "maker": y.map(|y| y.maker), "year": y.map(|y| y.year), "shape": y.map(|y| y.shape).unwrap_or(0.667) })
             })
             .collect();
         json!({ "search": l.search, "art": l.art, "shelves": shelves, "games": games, "hidden": l.games.iter().filter(|g| g.hidden && !g.missing).count(),
-                "ra": l.accounts.ra_user, "grid": l.accounts.grid_key.is_some(), "playing": play::now_playing(), "busy": busy() })
+                "ra": l.accounts.ra_user, "grid": l.accounts.grid_key.is_some(), "music": l.music, "playing": play::now_playing(), "busy": busy() })
     })
 }
 pub fn recent(n: usize) -> Vec<Value> {
@@ -604,6 +609,7 @@ pub fn set_shelf(id: &str, what: &str, v: &Value) -> Result<(), String> {
             "color" => s.color = crate::desktop::color(&text?)?,
             "hidden" => s.hidden = v.as_bool()?,
             "args" => s.args = text?,
+            "music" => s.music = text?,
             "player" => {
                 s.player = text?;
                 s.args = emu(&s.player).map(|e| e.args).unwrap_or(if s.system.is_empty() { "" } else { "\"{rom}\"" }).into();

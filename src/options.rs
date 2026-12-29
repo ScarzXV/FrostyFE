@@ -112,6 +112,15 @@ pub fn set(c: &mut Config, t: &mut Value, name: &str, v: &Value) -> Option<After
         // games and controllers
         "games.come_back" => c.games.come_back = v.as_bool()?,
         "games.drift" => c.games.drift = v.as_bool()?,
+        "games.tilt" => c.games.tilt = v.as_bool()?,
+        "games.slant" => c.games.slant = num(0.0, 18.0)?,
+        "games.width" => c.games.width = num(60.0, 160.0)?,
+        "games.name" => c.games.name = num(50.0, 150.0)?,
+        "games.gap" => c.games.gap = num(0.0, 60.0)?,
+        "games.round" => c.games.round = num(0.0, 70.0)?,
+        "games.grow" => c.games.grow = num(0.0, 30.0)?,
+        "games.music" => c.games.music = v.as_bool()?,
+        "games.music_volume" => c.games.music_volume = num(0.0, 100.0)?,
         "pad.on" => c.pad.on = v.as_bool()?,
         "pad.home" => c.pad.home = v.as_bool()?,
         "pad.touch" => c.pad.touch = v.as_bool()?,
@@ -209,6 +218,8 @@ pub fn reset(c: &mut Config, t: &mut Value, tab: &str) -> Option<After> {
         }
         "sound" => c.sound = d.sound,
         "pad" => c.pad = d.pad,
+        // Only how it looks; music and coming back stay as they were.
+        "games" => c.games = crate::config::Games { come_back: c.games.come_back, music: c.games.music, music_volume: c.games.music_volume, ..d.games },
         _ => return None,
     }
     Some(after)

@@ -23,7 +23,7 @@ addEventListener("contextmenu", e => e.preventDefault());
     on("apps", p => { apps = p; }, () => v.apps?.()),
     on("vitals", p => { vitals = p; }, () => v.vitals?.()),
     // A game is on screen: everything still works, but nothing moves.
-    on("paused", p => { paused = p; }, () => { setStill(); v.back?.(); }),
+    on("paused", p => { paused = p; }, () => { setStill(); if (kind === "stage") musicSync(true); v.back?.(); }),
     on("wallpaper", p => { wallpaper = p; }, () => v.back?.()),
     me.listen("geom", e => { geom = e.payload; if (cfg) { v.back?.(); v.geom?.(); } }),
   ]);

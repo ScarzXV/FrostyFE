@@ -941,6 +941,7 @@ pub fn choose(app: &AppHandle, what: &str, title: &'static str) -> Option<String
         match what.as_str() {
             "folder" => d.SetOptions(d.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PICKFOLDERS)?,
             "exe" => d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Programs"), pszSpec: w!("*.exe") }])?,
+            "song" => d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Music"), pszSpec: w!("*.mp3;*.m4a;*.aac;*.ogg;*.opus;*.flac;*.wav") }])?,
             "file" => d.SetOptions(d.GetOptions()? | FOS_NODEREFERENCELINKS)?, // a shortcut stays a shortcut
             _ => d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Pictures"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.gif") }])?,
         }

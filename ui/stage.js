@@ -60,6 +60,7 @@ function go(page, from) {
   if (page === "files") goFolder(files.path);
   if (page === "settings") settingsTab();
   if (page === "games") openGames();
+  musicSync();
   if (!from) note("slide to " + page);
   if (!from) invoke("stage_page", { page });
 }
@@ -227,8 +228,13 @@ function checkUp(page) {
 }
 
 VIEWS.stage = {
-  draw() { if (!S) buildStage(); if (stage.open && stage.page === "settings") previewSync(); },
+  draw() { if (!S) buildStage(); if (stage.open && stage.page === "settings") { previewSync(); cardShow(); }
+    if (P && stage.page === "games" && G.view === "slices" && G.data) placeSlices();
+    musicSync();
+  },
+
   vitals() {
+    if (stage.open) musicSync();
     netHist.push(vitals.down); if (netHist.length > 40) netHist.shift();
     if (stage.open && stage.page === "tasks") drawCards();
   },
@@ -258,7 +264,7 @@ if (kind === "stage") {
   });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("page", e => { go(e.payload, true); sound("slide"); });
-  me.listen("close", () => { sound("close"); stage.open = false; previewRest(); document.documentElement.classList.remove("in"); });
+  me.listen("close", () => { sound("close"); stage.open = false; musicSync(true); previewRest(); document.documentElement.classList.remove("in"); });
   me.listen("tasks", e => { stage.tasks = e.payload.tasks; stage.history = e.payload.history; drawTasks(); drawCards(); });
   addEventListener("keydown", e => {
     const at = PAGES.indexOf(stage.page);

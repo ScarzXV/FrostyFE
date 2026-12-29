@@ -15,8 +15,8 @@ function padKey(b) {
 function drawHints() {
   if (!P) return;
   const over = !P.over.hidden, pad = PAD.list.length > 0 && PAD.used, k = (b, key, t) => el("span", "", pad ? padKey(b) : el("kbd", "", key), t);
-  const l = over ? [k("a", "Enter", "Choose"), k("b", "Esc", "Close")]
-    : G.view === "slices" ? [k("a", "Enter", "Open"), pad && k("x", "", "Options"), k("b", "Esc", "Close")]
+  const l = over && P.over.lucky ? [k("a", "Enter", "Choose"), pad && k("y", "", "Another"), k("b", "Esc", "Close")] : over ? [k("a", "Enter", "Choose"), k("b", "Esc", "Close")]
+    : G.view === "slices" ? [k("a", "Enter", "Open"), pad && k("y", "", "Surprise me"), pad && k("x", "", "Options"), k("b", "Esc", "Close")]
     : G.view === "grid" ? [k("a", "Enter", "Select"), pad && k("y", "", "Favorite"), pad && k("x", "", "Options"), k("b", "Esc", "Back")]
     : G.view === "game" ? [k("a", "Enter", "Choose"), pad && k("y", "", "Favorite"), pad && k("x", "", "Options"), k("b", "Esc", "Back")] : [k("b", "Esc", "Back")];
   P.hints.replaceChildren(...l.filter(Boolean), pad ? el("span", "", padKey("l1"), padKey("r1"), "Pages") : "");
@@ -109,6 +109,7 @@ function padPress(b, again) {
     if (!P.over.hidden) {
       if (P.over.step && (b === "left" || b === "right")) return P.over.step(b === "left" ? -1 : 1);
       if (dir) return void (nudge(f, b) || spatial(b));
+      if (b === "y" && P.over.lucky) return surprise();
       if (b === "a") return press(f);
       return;
     }
@@ -119,6 +120,7 @@ function padPress(b, again) {
       if (b === "left" || b === "right") { if (!pickSlice(G.at + (b === "left" ? -1 : 1)) && again) return; return; }
       if (b === "l2") return void pickSlice(Math.max(0, G.at - 5));
       if (b === "r2") return void pickSlice(Math.min(shelfList().length - 1, G.at + 5));
+      if (b === "y") return surprise();
       if (b === "a" || b === "down") return enterShelf();
       if ((b === "x" || b === "menu") && s && s.kind !== "add") return shelfMenu(s);
       return;
@@ -149,7 +151,7 @@ function nudge(e, b) {
   return true;
 }
 function padScroll([x, y]) {
-  if (kind === "stage" && stage.page === "games" && G.view === "slices" && P.over.hidden) return;
+  if (kind === "stage" && stage.page === "games" && G.view === "slices" && P.over.hidden) return tipStick(x, y);
   let e = document.activeElement?.closest?.(".gscroll, .ggrid, .scroll, .gsheet, .inner, .tlist, .results") || padScope()?.querySelector(".gscroll, .ggrid, .scroll, .gsheet, .tlist") || padScope();
   e?.scrollBy(x, y);
 }
@@ -197,9 +199,9 @@ function plainPads() {
     if (!PAD.list.length) { PAD.list = [{ kind: "plain" }]; if (kind === "stage") drawPads(); }
     const now = performance.now(), on = {};
     PLAIN.forEach((b, i) => { if (g.buttons[i]?.pressed) on[b] = true; });
-    const [x = 0, y = 0, , ry = 0] = g.axes;
+    const [x = 0, y = 0, rx = 0, ry = 0] = g.axes;
     if (Math.max(Math.abs(x), Math.abs(y)) > .6) on[Math.abs(x) > Math.abs(y) ? (x > 0 ? "right" : "left") : y > 0 ? "down" : "up"] = true;
-    if (Math.abs(ry) > .2) padScroll([0, ry * 24]);
+    if (Math.max(Math.abs(rx), Math.abs(ry)) > .2) padScroll([rx * 24, ry * 24]);
     for (const b in on) {
       const d = PLAIN.indexOf(b) >= 12;
       if (!plain.held[b]) { padPress(b, false); if (d) plain.next = now + 360; } else if (d && now > plain.next) { plain.next = now + 100; padPress(b, true); }

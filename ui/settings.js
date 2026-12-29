@@ -34,16 +34,16 @@ function swatch(name, now, set) {
 const colorLine = (text, hint, name, now) => line(text, hint, swatch(text, now, (v, keep) => put(name, v, !!keep)));
 const later = (...list) => el("div", "later", el("h3", "", "On the way"), el("div", "tags", ...list.map(t => el("span", "", t))));
 /** Puts a tab back to how it came. Asks once more first. */
-function resetTab(id) {
-  const b = button("chip reset", "Reset this tab", async () => {
+function resetTab(id, text = "Reset this tab") {
+  const b = button("chip reset", text, async () => {
     if (!b.classList.contains("sure")) {
       b.classList.add("sure"); b.lastChild.textContent = "Reset it all?";
-      return setTimeout(() => { b.classList.remove("sure"); b.lastChild.textContent = "Reset this tab"; }, 3000);
+      return setTimeout(() => { b.classList.remove("sure"); b.lastChild.textContent = text; }, 3000);
     }
     await invoke("reset_options", { tab: id }).catch(e => note("reset: " + e));
     sound("done");
     setTimeout(() => settingsTab(id), 60); // after the new settings have arrived
-  }, svg("undo"), el("span", "", "Reset this tab"));
+  }, svg("undo"), el("span", "", text));
   return b;
 }
 const pct = v => Math.round(v * 100) + "%", px = v => v + " px", secs2 = v => (v / 1000).toFixed(2) + " s";
@@ -260,6 +260,7 @@ async function gamesTab() {
     say.textContent = "Checking";
     try { await invoke("ra_link", { user: user.value, key: key.value }); sound("done"); again(); } catch (e) { say.textContent = e; sound("no"); }
   }, "Link it");
+  const look = cardLook(), tune = async what => { if (await invoke("music_choose", { what })) { MU.lists.clear(); MU.kept.clear(); sound("done"); again(); } };
   const hiddenShelves = d.shelves.filter(s => s.hidden);
   return [
     part("Finding games",
@@ -268,9 +269,23 @@ async function gamesTab() {
       sw("Get artwork and details online", "From Steam, LaunchBox, libretro and Wikipedia", d.art === true, v => invoke("games_allow", { what: "art", yes: v })),
       ...hiddenShelves.map(s => line(s.name, "Hidden", button("chip", "Show " + s.name, async () => { await invoke("shelf_set", { id: s.id, what: "hidden", value: false }); again(); }, "Show it"))),
       d.hidden > 0 && line("Hidden games", `${d.hidden} not shown`, button("chip", "Show hidden games", async () => { await invoke("games_unhide"); again(); }, "Show them all"))),
+    part("How the cards look", cardPreview(d),
+      slide("Slant", "", "games.slant", look.slant, [0, 18, 1], v => v ? v + "°" : "None"),
+      slide("Width", "", "games.width", look.width, [60, 160, 5], v => v + "%"),
+      slide("Name size", "", "games.name", look.name, [50, 150, 5], v => v + "%"),
+      slide("Space between", "", "games.gap", look.gap, [0, 60, 2]),
+      slide("Round corners", "", "games.round", look.round, [0, 70, 2]),
+      slide("Chosen card grows", "", "games.grow", look.grow, [0, 30, 1], v => v ? v + "%" : "Off"),
+      sw("Cards lean and shine", "Toward the mouse, or the right stick", look.tilt, v => put("games.tilt", v)),
+      sw("Pictures drift as you scroll", "", look.drift, v => put("games.drift", v)),
+      resetTab("games", "Reset the cards")),
+    part("Music",
+      sw("Play music in the launcher", "Your own songs. It fades out for games, and while anything else is playing", c.music !== false, v => put("games.music", v)),
+      line(d.music ? musicName(d.music) : "No music chosen", d.music ? "For every shelf without its own" : "Pick a song, or a folder to shuffle", el("div", "wbtns", button("chip", "Choose a song", () => tune("song"), "Song"), button("chip", "Choose a folder of music", () => tune("folder"), "Folder"), d.music && button("round", "Stop using it", () => tune("none"), svg("x")))),
+      slide("Volume", "", "games.music_volume", c.music_volume ?? 35, [0, 100, 1], v => v + "%"),
+      el("p", "hint", "Any shelf can have its own music. It's in the shelf's options.")),
     part("Launcher",
-      sw("Come back after a game", "When a game you started there ends", c.come_back !== false, v => put("games.come_back", v)),
-      sw("Pictures drift as you scroll", "", c.drift !== false, v => put("games.drift", v))),
+      sw("Come back after a game", "When a game you started there ends", c.come_back !== false, v => put("games.come_back", v))),
     part("RetroAchievements", el("p", "hint", "Achievements for older consoles. Free, and only for games you play in an emulator that supports them."),
       d.ra ? line("Linked as " + d.ra, "Shown on each game and on the Achievements page", button("chip", "Unlink", async () => { await invoke("games_account", { what: "ra_key", value: "" }); await invoke("games_account", { what: "ra_user", value: "" }); again(); }, "Unlink"))
         : el("div", "gform", user, key, el("div", "wbtns", link, button("chip", "Where is my key?", () => invoke("open_link", { url: "https://retroachievements.org/settings" }), svg("link"), "Where's my key?")), say)),
@@ -279,6 +294,27 @@ async function gamesTab() {
         : el("div", "gform", grid, el("div", "wbtns", button("chip go", "Use this key", async () => { if (!grid.value.trim()) return sound("no"); try { await invoke("games_account", { what: "grid_key", value: grid.value }); sound("done"); again(); } catch (e) { note("key: " + e); sound("no"); } }, "Use it"), button("chip", "Get a key", () => invoke("open_link", { url: "https://www.steamgriddb.com/profile/preferences/api" }), svg("link"), "Get one")))),
   ].filter(Boolean);
 }
+/** A small row of your own cards that changes as you drag the sliders. */
+let show = null;
+function cardPreview(d) {
+  takeGames(d);
+  let l = shelfList().filter(s => s.kind !== "add").slice(0, 11);
+  if (l.length < 3) l = [["steam", "Steam", "#3f8fd2"], ["xbox", "Xbox", "#5fb544"], ["ps", "PlayStation", "#7d8fb3"], ["n64", "Nintendo 64", "#4aa564"], ["own", "Yours", "#fa5c5c"]].map(([id, name, color]) => ({ id: "show-" + id, name, color, kind: "own" }));
+  const r = el("div", "rail mini");
+  const at = show?.at < l.length ? show.at : Math.floor(Math.min(l.length, 9) / 2);
+  show = { r, at, cards: l.map((s, i) => {
+    const e = button("slice", s.name, () => { show.at = i; cardShow(); sound("hover"); });
+    e.shelf = s; e.dataset.i = i; e.dataset.quiet = ""; e.tabIndex = -1;
+    cardFace(e, s);
+    return e;
+  }) };
+  r.append(...show.cards);
+  tipCards(r);
+  const mine = show;
+  setTimeout(() => { if (show === mine) { cardShow(); fanCards(r); } });
+  return el("div", "cardshow", r, button("round", "Play the opening again", () => fanCards(r), svg("play")));
+}
+const cardShow = () => { if (show?.r.isConnected) layCards(show.r, show.cards, show.at); };
 async function padTab() {
   const c = { on: true, home: true, touch: true, rumble: true, swap: false, light: "shelf", ...cfg.pad }, p = await invoke("pads"), names = { ps4: "DualShock 4", ps5: "DualSense", xbox: "Xbox controller" };
   const set = name => v => { cfg.pad = { ...c, ...cfg.pad, [name]: v }; return put("pad." + name, v); };

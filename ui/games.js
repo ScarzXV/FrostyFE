@@ -68,19 +68,19 @@ function gamesPage() {
   find.oninput = () => { G.q = find.value; drawGrid(); };
   find.onkeydown = e => { if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); $(".gcard", P.grid)?.focus(); } };
   P = {
-    back: el("div", "gback", el("i"), el("i")), rail: el("div", "rail"), name: el("h2"), sub: el("p"), status: el("div", "gstatus"), pads: el("div", "gpads"),
+    back: el("div", "gback", el("i"), el("i")), rail: el("div", "rail"), sub: el("p"), status: el("div", "gstatus"), pads: el("div", "gpads"),
     title: el("h2"), count: el("small"), find, grid: el("div", "ggrid"), none: el("div", "nothing"), sorts: el("div"), tools: el("div", "gtools"),
     page: el("div", "gscroll"), cups: el("div", "gscroll"), hints: el("div", "ghints"), over: el("div", "gover"), start: el("div", "gstart"),
   };
   P.over.hidden = P.start.hidden = true;
   P.over.onmousedown = e => { if (e.target === P.over) gSheet(null); };
-  const tops = el("div", "gtop", P.status, P.pads, button("round big", "Achievements", () => gamesGo("cups"), svg("cup")), button("round big", "Launcher settings", () => { prefs.tab = "games"; go("settings"); }, svg("gear")));
-  P.slices = el("section", "gview gslices", P.rail, el("div", "ginfo", P.name, P.sub));
+  const tops = el("div", "gtop", P.status, P.pads, button("round big", "Surprise me", () => surprise(), svg("dice")), button("round big", "Achievements", () => gamesGo("cups"), svg("cup")), button("round big", "Launcher settings", () => { prefs.tab = "games"; go("settings"); }, svg("gear")));
+  P.slices = el("section", "gview gslices", P.rail, el("div", "ginfo", P.sub));
   P.gridView = el("section", "gview ggridview", el("header", "ghead", back, el("div", "names", P.title, P.count), el("label", "filter", svg("search"), find), P.sorts, P.tools), P.none, P.grid);
   P.gameView = el("section", "gview ggame", P.page);
   P.cupView = el("section", "gview gcups", P.cups);
   P.views = { slices: P.slices, grid: P.gridView, game: P.gameView, cups: P.cupView };
-  railDrag(P.rail);
+  railDrag(P.rail); tipCards(P.rail);
   const page = el("section", "page games", P.back, ...Object.values(P.views), tops, P.hints, P.over, P.start);
   page.oncontextmenu = e => { const c = e.target.closest(".gcard, .slice"); if (c?.game) gameMenu(c.game); else if (c?.shelf && c.shelf.kind !== "add") shelfMenu(c.shelf); };
   return page;
@@ -93,6 +93,7 @@ async function openGames() {
   if (first) { G.at = 0; }
   gamesGo(G.view, { quiet: true, keep: true });
   drawPads();
+  if (G.view === "slices") fanCards(P.rail);
 }
 function takeGames(d) {
   if (!d) return;
@@ -102,6 +103,7 @@ function takeGames(d) {
   if (at >= 0) G.at = at;
   G.at = Math.max(0, Math.min(G.at, shelfList().length - 1));
   drawBusy(d.busy);
+  musicSync();
 }
 function redrawGames() {
   if (!P || stage.page !== "games") return;
@@ -130,13 +132,14 @@ function gamesGo(v, { quiet, keep } = {}) {
   if (v === "game" && keep && G.game) openGame(G.game, true);
   if (v === "cups") drawCups();
   drawHints();
+  musicSync();
 }
 function gamesBack() {
   if (!P.start.hidden) { P.start.hidden = true; return true; }
   if (!P.over.hidden) { gSheet(null); return true; }
   if (G.view === "cups") { gamesGo(G.before || "slices", { keep: true }); return true; }
   if (G.view === "game") { gamesGo("grid", { keep: true }); return true; }
-  if (G.view === "grid") { gamesGo("slices"); return true; }
+  if (G.view === "grid") { gamesGo("slices"); if (shelfList()[G.at]?.id === G.shelf) bloom(true); return true; }
   return false;
 }
 /** The soft color behind everything. */
@@ -160,43 +163,20 @@ function drawSlices() {
   for (const [id, e] of G.slices) if (!live.has(id)) { e.remove(); G.slices.delete(id); }
   list.forEach((s, i) => {
     let e = G.slices.get(s.id);
-    const n = gamesOn(s.id).length, art = shelfArt(s), sig = JSON.stringify([s.name, s.color, art, n]);
     if (!e) {
       e = button("slice", s.name, () => { if (G.slid) return; const at = shelfList().findIndex(x => x.id === s.id); at === G.at ? enterShelf() : pickSlice(at); });
       e.dataset.quiet = ""; e.tabIndex = -1;
       G.slices.set(s.id, e);
       P.rail.append(e);
     }
-    e.shelf = s;
-    if (e.sig === sig) return;
-    e.sig = sig;
-    e.style.setProperty("--c", s.color);
-    e.classList.toggle("photo", !!art.machine && !art.own);
+    e.shelf = s; e.dataset.i = i;
     label(e, s.name);
-    e.replaceChildren(el("span", "sart", (art.own || art.hero) && pic(art.own || art.hero, "wide"), art.machine && !art.own && pic(art.machine, "machine"), !art.own && !art.hero && !art.machine && svg(s.icon || (s.system ? "disc" : "pad"))),
-      el("span", "sname", el("b", "", s.name), s.kind !== "add" && el("small", "", n === 1 ? "1 game" : n + " games")));
-    e.querySelectorAll("img").forEach(i => { i.loading = "eager"; });
+    cardFace(e, s);
   });
   placeSlices();
   tellShelf();
 }
-function placeSlices(drag = 0) {
-  const r = P.rail, W = r.clientWidth || innerWidth, H = r.clientHeight || innerHeight, list = shelfList();
-  const w = Math.round(Math.max(150, Math.min(290, W * (W > H ? .118 : .2)))), gap = 14, step = w + gap, grow = 1 + Math.min(.12, .075 * innerHeight / H);
-  r.style.setProperty("--w", w + "px");
-  list.forEach((s, i) => {
-    const e = G.slices.get(s.id);
-    if (!e) return;
-    const d = i - G.at + drag / step, near = Math.max(0, 1 - Math.abs(d)), side = Math.max(-1, Math.min(1, d));
-    // The chosen one is bigger, so its neighbors make room.
-    e.style.transform = `translate3d(${(d * step + side * w * (grow - 1) * .75 - w / 2).toFixed(1)}px, 0, 0) skewX(-9deg) scale(${(1 + (grow - 1) * near).toFixed(4)})`;
-    e.style.setProperty("--lean", cfg.games?.drift === false ? "0px" : (d * -13).toFixed(1) + "px");
-    e.style.opacity = Math.abs(d) * step > W / 2 + w * 1.5 ? 0 : 1;
-    e.style.zIndex = i === G.at ? 2 : 1;
-    e.classList.toggle("sel", i === G.at);
-    e.setAttribute("aria-current", i === G.at);
-  });
-}
+const placeSlices = drag => layCards(P.rail, shelfList().map(s => G.slices.get(s.id)), G.at, drag);
 function pickSlice(i) {
   const n = shelfList().length;
   i = Math.max(0, Math.min(n - 1, i));
@@ -212,16 +192,18 @@ function tellShelf() {
   if (!s) return;
   const l = gamesOn(s.id), secs = l.reduce((a, g) => a + g.secs, 0);
   const words = s.kind === "add" ? "A console, an emulator or any other launcher" : [l.length ? (l.length === 1 ? "1 game" : l.length + " games") : "Nothing here yet", secs >= 60 && hours(secs) + " played", s.maker && `${s.maker}, ${s.year}`].filter(Boolean).join("   ·   ");
-  if (P.name.textContent !== s.name) { P.name.textContent = s.name; P.name.classList.remove("swap"); void P.name.offsetWidth; P.name.classList.add("swap"); }
   P.sub.textContent = words;
   const a = shelfArt(s);
   gBack(a.hero || (a.own && a.own), s.color);
   padLight(s.color);
+  musicSync();
 }
 function enterShelf(id = shelfList()[G.at]?.id) {
   if (!id) return;
   if (id === "+") { sound("open"); return addShelf(); }
   G.shelf = id; G.game = null;
+  // The covers wait for the card to finish opening.
+  P.grid.style.setProperty("--late", bloom() ? "240ms" : "0ms");
   gamesGo("grid");
 }
 /** Drag or flick the slices sideways, or roll the wheel. */
@@ -249,7 +231,7 @@ function railDrag(r) {
       r.classList.remove("held");
       if (!moved) return;
       G.slid = true; setTimeout(() => { G.slid = false; });
-      const step = parseFloat(r.style.getPropertyValue("--w")) + 14, quick = Math.abs(moved) > 40 && performance.now() - t0 < 260;
+      const step = r.lay.step, quick = Math.abs(moved) > 40 && performance.now() - t0 < 260;
       const by = quick && Math.abs(moved) < step ? -Math.sign(moved) : -Math.round(moved / step);
       G.at = Math.max(0, Math.min(shelfList().length - 1, G.at + by));
       placeSlices(); tellShelf(); sound("drop");
@@ -407,8 +389,9 @@ async function playGame(g, disc) {
   const c = G.data.games.find(x => x.id === g.id) || g;
   P.start.replaceChildren(el("div", "gstartcard", gameCard(c, () => {}), el("h2", "", "Starting " + c.name), el("i", "gdots", el("b"), el("b"), el("b"))));
   P.start.hidden = false;
+  musicSync(true);
   clearTimeout(G.starting);
-  G.starting = setTimeout(() => { P.start.hidden = true; }, 14000);
+  G.starting = setTimeout(() => { P.start.hidden = true; musicSync(); }, 14000);
 }
 function toggleFav(g) {
   const on = !(G.data.games.find(x => x.id === g.id)?.fav);
@@ -451,7 +434,7 @@ let sheetFrom = null;
 function gSheet(kids, cls = "") {
   if (!kids) {
     if (P.over.hidden) return;
-    P.over.hidden = true; P.over.replaceChildren(); P.over.step = null;
+    P.over.hidden = true; P.over.replaceChildren(); P.over.step = null; P.over.lucky = false; G.spin = (G.spin || 0) + 1;
     sound("close"); drawHints();
     if (sheetFrom?.isConnected) sheetFrom.focus({ preventScroll: true });
     sheetFrom = null;
@@ -459,7 +442,7 @@ function gSheet(kids, cls = "") {
   }
   if (P.over.hidden) sheetFrom = document.activeElement;
   const s = el("div", "gsheet " + cls, ...kids.flat().filter(Boolean));
-  P.over.replaceChildren(s);
+  P.over.replaceChildren(s); P.over.step = null; P.over.lucky = false;
   if (P.over.hidden) sound("open");
   P.over.hidden = false;
   drawHints();
@@ -531,6 +514,7 @@ function shelfMenu(s) {
     s.system && s.player && gRow("pulse", "Emulator options", () => askText("Emulator options", s.args, "{rom} is where the game goes", async v => { if (await setShelf(s, "args", v)) { sound("done"); gSheet(null); } })),
     gRow("pen", "Rename", () => askText("Rename", s.name, "", async v => { if (v.trim() && await setShelf(s, "name", v)) gSheet(null); })),
     gRow("image", "Change picture", async () => { const p = await invoke("choose_path", { what: "picture" }); if (p && await setShelf(s, "picture", p)) { sound("done"); gSheet(null); } }),
+    gRow("music", "Music", () => musicMenu(s), s.music ? musicName(s.music) : "Same as the launcher"),
     s.own && gRow("undo", "Use the usual picture", () => { setShelf(s, "picture", ""); gSheet(null); }),
     el("h3", "", "Color"), colors(s.color, (c, keep) => { if (c && keep) return setShelf(s, "color", c); }),
     el("div", "gpair", button("chip", "Move left", () => move(-1), svg("back2"), "Move left"), button("chip", "Move right", () => move(1), "Move right", svg("chev"))),
@@ -568,6 +552,48 @@ function ownShelf() {
     el("h3", "", "Color"), colors(color, c => { if (c) color = c; }), el("div", "foot", button("chip", "Cancel", () => gSheet(null), "Cancel"), button("chip go", "Create", ok, "Create"))]);
 }
 
+// ---------- surprise me ----------
+/** Picks a game, mostly ones you haven't got to yet, after a quick shuffle of covers. */
+function surprise() {
+  const open = new Set(G.data?.shelves.filter(s => !s.hidden).map(s => s.id)), all = (G.view === "grid" ? gamesOn(G.shelf) : gamesOn("all")).filter(g => open.has(g.shelf));
+  if (!all.length) return sound("no");
+  const now = Date.now() / 1000, seen = G.seen ??= [], odds = all.map(g => (!g.last && g.secs < 60 ? 6 : now - g.last > 60 * 86400 ? 2 : now - g.last < 3 * 86400 ? .3 : 1) * (seen.includes(g.id) ? .02 : 1));
+  let r = Math.random() * odds.reduce((a, b) => a + b, 0), n = 0;
+  while (n < all.length - 1 && (r -= odds[n]) > 0) n++;
+  const g = all[n], drawn = all.filter(x => x.cover), run = G.spin = (G.spin || 0) + 1, s = shelfOf(g.shelf);
+  seen.push(g.id); if (seen.length > 12) seen.shift();
+  const box = el("div", "gpickbox"), name = el("h2", "", " "), sub = el("p", "gabout", " "), row = el("div", "foot",
+    button("chip", "Another", () => surprise(), svg("dice"), "Another"), button("chip", "Details", () => { gSheet(null); G.shelf = g.shelf; openGame(g.id); }, "Details"), button("chip go gplaynow", "Play", () => { gSheet(null); playGame(g); }, svg("play"), "Play"));
+  gSheet([box, name, sub, row], "lucky");
+  P.over.lucky = true; drawHints();
+  const show = (x, last) => {
+    const c = el("span", "gpic", el("b", "", x.name), x.cover && pic(x.cover));
+    c.querySelector("img")?.setAttribute("loading", "eager");
+    c.style.setProperty("--shape", shelfOf(x.shelf)?.shape || .667);
+    c.classList.toggle("won", last);
+    box.replaceChildren(...[box.lastChild, c].filter(Boolean));
+  };
+  const land = () => {
+    show(g, true);
+    name.textContent = g.name;
+    sub.textContent = [s?.name, g.secs >= 60 ? hours(g.secs) + " played" : "Not played yet"].filter(Boolean).join("   ·   ");
+    row.classList.add("on");
+    gBack(g.hero || g.cover, s?.color || "#a9d8ff");
+    sound("done");
+    $(".gplaynow", row).focus({ preventScroll: true });
+  };
+  if (calm.matches || drawn.length < 3) return land();
+  let i = 0;
+  (function next() {
+    if (run !== G.spin || P.over.hidden || !box.isConnected) return;
+    if (i === 10) return land();
+    show(drawn[Math.floor(Math.random() * drawn.length)]);
+    sound("tick");
+    setTimeout(next, (58 + i * i * 2.6) * pace());
+    i++;
+  })();
+}
+
 // ---------- what's going on ----------
 function drawBusy(b) {
   if (!P) return;
@@ -589,7 +615,7 @@ function drawEmpty() {
 if (kind === "stage") {
   me.listen("games", e => { takeGames(e.payload); if (P && stage.open) { redrawGames(); drawEmpty(); } });
   me.listen("games-busy", e => drawBusy(e.payload));
-  me.listen("game", e => { if (P && e.payload.what !== "starting") { clearTimeout(G.starting); P.start.hidden = true; } });
+  me.listen("game", e => { if (P && e.payload.what !== "starting") { clearTimeout(G.starting); P.start.hidden = true; musicSync(); } });
 }
 if (kind === "home") me.listen("games", () => { for (const w of homeWidgets()) w.refresh?.(); });
 

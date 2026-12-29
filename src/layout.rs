@@ -78,7 +78,7 @@ pub fn find(app: &AppHandle, label: &str) -> Option<HWND> {
 
 /// Draw everything on the graphics card, including the painting step that Chromium
 /// otherwise sometimes leaves to the processor. Every window must use the same flags.
-pub const GPU_FLAGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required \
+pub const GPU_FLAGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,HardwareMediaKeyHandling --autoplay-policy=no-user-gesture-required \
     --enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist";
 
 /// Sends an event only to the kinds of window that use it, so the rest can stay asleep.
