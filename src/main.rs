@@ -4,10 +4,13 @@
 mod log;
 
 mod apps;
+mod audio;
 mod capture;
 mod cleanup;
 mod config;
+mod deck;
 mod desktop;
+mod ending;
 mod engine;
 mod games;
 mod layout;
@@ -84,6 +87,12 @@ async fn icon(app: AppHandle, id: String) -> String {
             st.lock().unwrap().icons.insert(id, png.clone());
         }
         return png;
+    }
+    if id.starts_with("app:") || id == "system" || id == "frosty" {
+        // Something in the mixer.
+        let exe = audio::ICONS.lock().unwrap().as_ref().and_then(|m| m.get(&id).cloned()).filter(|e| !e.is_empty());
+        let Some(exe) = exe else { return String::new() };
+        return search::shell(move || apps::icon_png(&apps::Target::Path(exe), 64)).flatten().unwrap_or_default();
     }
     let target = match id.strip_prefix("exe:") {
         Some(exe) if st.lock().unwrap().tasks.contains(&id) => Some(apps::Target::Path(exe.to_string())),
@@ -239,6 +248,95 @@ async fn set_mute(mute: bool) {
     system::set_mute(mute);
     vitals::send(vitals::Msg::Poll);
 }
+
+// ---------- the mixer ----------
+
+#[tauri::command]
+async fn mixer_state(eq: Option<String>) -> Value {
+    audio::watch(true, eq.as_deref().unwrap_or_default());
+    audio::look()
+}
+/// Said every couple of seconds while the mixer is on screen, so levels keep coming.
+#[tauri::command]
+async fn mixer_watch(on: bool, eq: Option<String>) {
+    audio::watch(on, eq.as_deref().unwrap_or_default())
+}
+#[tauri::command]
+async fn mixer_set(key: String, what: String, value: Value) {
+    match (what.as_str(), value.as_f64(), value.as_bool(), value.as_str()) {
+        ("vol", Some(v), ..) => audio::send(audio::Cmd::Vol(key, (v / 100.0) as f32)),
+        ("mute", _, Some(on), _) => audio::send(audio::Cmd::Mute(key, Some(on))),
+        ("device", .., Some(id)) => audio::send(audio::Cmd::Device(id.into())),
+        _ => {}
+    }
+}
+#[tauri::command]
+async fn eq_get(app: AppHandle, key: String) -> Value {
+    let st = app.state::<Shared>();
+    let s = st.lock().unwrap();
+    json!({ "eq": s.config.audio.eq.get(&key).cloned().unwrap_or_default(), "presets": s.config.audio.presets,
+            "all": s.config.audio.eq.iter().map(|(k, e)| json!({ "key": k, "on": e.on, "preset": e.preset })).collect::<Vec<_>>() })
+}
+/// Changes one app's EQ. While a point is being dragged nothing is saved yet.
+fn eq_change(app: &AppHandle, key: &str, keep: bool, f: impl FnOnce(&mut audio::dsp::Eq)) {
+    if !key.starts_with("app:") {
+        return;
+    }
+    let saved = {
+        let st = app.state::<Shared>();
+        let mut s = st.lock().unwrap();
+        let mut e = s.config.audio.eq.remove(key).unwrap_or_default();
+        let was = e.on;
+        f(&mut e);
+        if e.on != was {
+            log!("eq", "{} for {}", if e.on { "on" } else { "off" }, key.rsplit('\\').next().unwrap_or(key));
+        }
+        s.config.audio.eq.insert(key.into(), e.sane());
+        (keep && s.error.is_empty()).then(|| s.config.clone())
+    };
+    if let Some(c) = saved {
+        config::save(&c);
+    }
+    audio::send(audio::Cmd::Eq(key.into()));
+}
+#[tauri::command]
+async fn eq_set(app: AppHandle, key: String, eq: audio::dsp::Eq, keep: bool) {
+    eq_change(&app, &key, keep, |e| *e = eq);
+}
+/// Keeps an EQ under a name, or forgets it.
+#[tauri::command]
+async fn eq_preset(app: AppHandle, name: String, eq: Option<audio::dsp::Eq>) -> Result<(), String> {
+    let name: String = name.trim().chars().take(40).collect();
+    if name.is_empty() {
+        return Err("Give it a name first.".into());
+    }
+    change(&app, true, |c, _| {
+        c.audio.presets.retain(|p| !p.preset.eq_ignore_ascii_case(&name));
+        if let Some(e) = eq {
+            c.audio.presets.push(audio::dsp::Eq { preset: name, on: false, ..e }.sane());
+            let n = c.audio.presets.len();
+            c.audio.presets.drain(..n.saturating_sub(40));
+        }
+        Some(options::After::default())
+    })
+}
+/// Turns off every EQ, or just takes apps out of the list.
+#[tauri::command]
+async fn eq_forget(app: AppHandle, key: String) -> Result<(), String> {
+    change(&app, true, |c, _| { c.audio.eq.remove(&key); Some(options::After::default()) })?;
+    audio::send(audio::Cmd::Eq(key));
+    Ok(())
+}
+
+#[tauri::command]
+async fn deck_state() -> Value {
+    deck::state()
+}
+#[tauri::command]
+async fn deck_install() -> Result<(), String> {
+    deck::install()
+}
+
 #[tauri::command]
 async fn tray_state(app: AppHandle) -> Value {
     let (wifi, bt) = vitals::radios();
@@ -423,7 +521,27 @@ async fn widget_save(app: AppHandle, id: String, data: Value) -> Result<(), Stri
 /// A setting changed from a menu or the Settings page. Shows at once; saved when `keep`.
 #[tauri::command]
 async fn set_option(app: AppHandle, name: String, value: Value, keep: bool) -> Result<(), String> {
-    change(&app, keep, |c, t| options::set(c, t, &name, &value))
+    change(&app, keep, |c, t| options::set(c, t, &name, &value))?;
+    if name.starts_with("deck.") {
+        log!("deck", "{name} is now {value}");
+        deck::apply(&app);
+    }
+    Ok(())
+}
+/// What the guide needs to know: the version, and what's been answered before.
+#[tauri::command]
+async fn guide_state(app: AppHandle) -> Value {
+    let (search, art) = games::with(|l| (l.search, l.art));
+    let asked = app.state::<Shared>().lock().unwrap().config.deck.asked;
+    json!({ "version": update::VERSION, "search": search, "art": art, "asked": asked })
+}
+/// The guide for this version has been shown.
+#[tauri::command]
+async fn seen_news(app: AppHandle) -> Result<(), String> {
+    change(&app, true, |c, _| {
+        (c.welcomed, c.seen) = (true, update::VERSION.into());
+        Some(options::After::default())
+    })
 }
 /// Puts one tab of the Settings page back to how it came.
 #[tauri::command]
@@ -684,7 +802,7 @@ async fn action(app: AppHandle, name: String) {
                 let _ = t.send(engine::Msg::Relayout);
             }
         }
-        "quit" => quit(&app),
+        "quit" => quit(&app, "Close Frosty in the menu"),
         _ => {}
     }
 }
@@ -705,9 +823,11 @@ pub fn fail(text: &str) {
     }
 }
 
-pub fn quit(app: &AppHandle) {
-    log!("app", "closing");
+pub fn quit(app: &AppHandle, why: &str) {
+    log!("app", "closing: {why}");
     QUITTING.store(true, Relaxed);
+    ending::note(why);
+    audio::close();
     for (l, w) in app.webview_windows() {
         if layout::index(&l).is_some() {
             if let Some(h) = layout::hwnd(&w) {
@@ -723,7 +843,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
         Some("--watchdog") => return taskbar::watchdog(args.get(2).and_then(|p| p.parse().ok()).unwrap_or(0)),
-        Some("--restore") => return taskbar::restore(),
+        Some("--restore") => {
+            taskbar::restore();
+            return audio::restore();
+        }
         _ => {}
     }
     // One copy at a time.
@@ -745,6 +868,7 @@ fn main() {
     if !error.is_empty() {
         log!("WARN", "settings not used: {error}");
     }
+    ending::last_time();
     update::at_start();
     taskbar::spawn_watchdog();
 
@@ -756,7 +880,7 @@ fn main() {
             open_stage, stage_page, stage_ready, close_stage, open_panel, measure_panel, show_panel, close_panel, action,
             desk_state, desk_drag, open_files, browse, item_info, open_item, show_item, rename_item, delete_item, new_folder,
             pick_icon, set_look, set_option, tidy, tile_create, choose_picture, tile_apps, tile_files, tile_move, tile_order, reset_options, choose_folder, tile_match, widget_add, widget_save, update_state, update_now, media_art,
-            games_state, games_recent, games_systems, games_allow, games_look, games_unhide, game_info, game_facts, game_trophies, trophies, game_play, game_set, game_remove, game_folder,
+            games_state, games_recent, games_systems, games_allow, games_look, games_unhide, game_info, game_facts, game_trophies, trophies, game_play, mixer_state, mixer_watch, mixer_set, eq_get, eq_set, eq_preset, eq_forget, deck_state, deck_install, seen_news, guide_state, game_set, game_remove, game_folder,
             shelf_set, shelf_new, shelf_open, shelf_folder, shelf_file, choose_path, music_list, music_choose, games_account, ra_link, open_link, pads, pad_light, pad_buzz, pad_point, game_bar
         ])
         .register_asynchronous_uri_scheme_protocol("art", |_, req, reply| {
@@ -792,7 +916,7 @@ fn main() {
                     engine::run(h, rx, with_tray);
                 }));
                 if r.is_err() {
-                    quit(&a);
+                    quit(&a, "something went wrong, see above");
                 }
             });
             Ok(())

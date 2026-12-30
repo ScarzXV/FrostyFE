@@ -73,6 +73,7 @@ pub fn spawn_hooks(app: AppHandle) {
         }
         let _ = RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x46);
         let _ = RegisterHotKey(None, 2, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 0x4C);
+        crate::ending::listen();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).0 > 0 {
             if m.message == WM_HOTKEY && m.wParam.0 == 2 {
@@ -80,11 +81,10 @@ pub fn spawn_hooks(app: AppHandle) {
                 continue;
             }
             if m.message == WM_HOTKEY {
-                crate::log!("app", "emergency exit pressed");
                 crate::QUITTING.store(true, Relaxed);
                 taskbar::restore();
                 let a = app.clone();
-                std::thread::spawn(move || crate::quit(&a));
+                std::thread::spawn(move || crate::quit(&a, "the emergency keys (Ctrl+Alt+Shift+F)"));
                 std::thread::sleep(Duration::from_millis(1500));
                 std::process::exit(0); // the interface didn't answer
             }
@@ -382,7 +382,7 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
     layout.apply(&app, &mons);
     if !layout.ready() {
         crate::fail("FrostyFE couldn't open its windows, so nothing was changed.\n\nThis usually means Microsoft Edge WebView2 is missing.");
-        return crate::quit(&app);
+        return crate::quit(&app, "its windows could not open");
     }
     taskbar::hide();
     // Everything that depends on the windows being there.
@@ -397,26 +397,20 @@ pub fn run(app: AppHandle, rx: Receiver<Msg>, with_tray: bool) {
     crate::search::refresh(&shared.lock().unwrap().config.clone());
     crate::games::spawn(app.clone());
     crate::pad::spawn(app.clone());
-    // New to the launcher? Frosty asks before it looks for games or goes online for artwork.
-    let asked = crate::games::with(|l| l.search.is_some() && l.art.is_some());
-    // The very first start: show the few gestures there are to know.
-    if !shared.lock().unwrap().config.welcomed {
+    crate::audio::spawn(app.clone());
+    crate::deck::apply(&app);
+    // The guide: all of it the first time, and what's new first after every update.
+    let (new, news) = { let s = shared.lock().unwrap(); (!s.config.welcomed, s.config.seen != crate::update::VERSION) };
+    if new || news {
         let a = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(1800));
-            let main = monitors::all().iter().position(|m| m.rect.left == 0 && m.rect.top == 0);
-            stage::open(&a, "welcome", main);
-        });
-    } else if !asked {
-        let a = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(2500));
             // Not on top of a game that's already going.
-            while vitals::PAUSED.load(Relaxed) {
+            while vitals::PAUSED.load(Relaxed) || vitals::QUIET.load(Relaxed) {
                 std::thread::sleep(Duration::from_secs(5));
             }
             let main = monitors::all().iter().position(|m| m.rect.left == 0 && m.rect.top == 0);
-            stage::open(&a, "welcome-games", main);
+            stage::open(&a, if new { "welcome" } else { "welcome-new" }, main);
         });
     }
     // Explorer hands the taskbar's space back a moment later, so settle once more.

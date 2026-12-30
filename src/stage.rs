@@ -263,7 +263,7 @@ pub fn desk_menu(app: &AppHandle, label: &str) {
 /// its top as well, and its editor opens right over it.
 pub fn open_panel(app: &AppHandle, label: &str, kind: &str, id: Option<String>, at: f64, top: Option<f64>, size: Option<[f64; 2]>) {
     // Right-click menus open at the mouse; the rest open at their button.
-    let menu = matches!(kind, "item" | "desk" | "create" | "apps" | "widgets") || (kind == "edit" && label == "panel");
+    let menu = matches!(kind, "item" | "desk" | "create" | "apps" | "widgets") || (matches!(kind, "edit" | "mixer" | "eq") && label == "panel");
     let from_menu = menu && label == "panel"; // one menu leading to another stays put
     if menu && !from_menu {
         crate::desktop::clicked(label.starts_with("home").then(screens::cursor));

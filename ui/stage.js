@@ -249,7 +249,7 @@ if (kind === "stage") {
     drawCards();
     shutClean();
     root.classList.remove("intro-on");
-    if (page.startsWith("welcome")) showIntro(page === "welcome-games"); else { go(page, true); sound("open"); }
+    if (page.startsWith("welcome")) await showIntro(page === "welcome-new"); else { go(page, true); sound("open"); }
     drawPower();
     void root.offsetWidth;
     await invoke("stage_ready", { turn });
@@ -262,6 +262,7 @@ if (kind === "stage") {
     setTimeout(once, 60);
     if (!page.startsWith("welcome")) checkUp(page);
   });
+  me.listen("do", e => { if (e.payload === "cleanup") openClean(); if (e.payload === "surprise") surprise(); });
   me.listen("update", e => updateView?.(e.payload));
   me.listen("page", e => { go(e.payload, true); sound("slide"); });
   me.listen("close", () => { sound("close"); stage.open = false; musicSync(true); previewRest(); document.documentElement.classList.remove("in"); });
@@ -271,7 +272,7 @@ if (kind === "stage") {
     if (stage.page === "welcome") {
       if (e.key === "Escape") leave();
       if (e.key === "ArrowLeft") introStep(-1);
-      if (e.key === "ArrowRight" && introAt < introList.length - 1) introStep(1);
+      if (e.key === "ArrowRight" && introAt < introShown().length - 1 && !introShown.at?.[3]) introStep(1);
       return;
     }
     if (e.key === "Escape" && !C.box.hidden) return shutClean();

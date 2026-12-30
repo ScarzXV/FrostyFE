@@ -274,6 +274,11 @@ pub fn running() -> HashSet<String> {
     procs::all().into_iter().filter_map(|(pid, _)| apps::exe_path(pid)).map(|e| e.to_lowercase()).collect()
 }
 
+/// A Stream Deck shows these numbers next to a game, which is when they matter most.
+fn deck() -> bool {
+    crate::audio::DECK.load(Relaxed)
+}
+
 // ---------- the loop ----------
 
 pub fn spawn(app: AppHandle) {
@@ -292,7 +297,7 @@ pub fn spawn(app: AppHandle) {
         let mut hist: VecDeque<[u32; 3]> = VecDeque::new();
         (pc.cpu(), pc.net());
         loop {
-            match rx.recv_timeout(Duration::from_millis(if QUIET.load(Relaxed) && !TASKS.load(Relaxed) { 5000 } else { 1500 })) {
+            match rx.recv_timeout(Duration::from_millis(if QUIET.load(Relaxed) && !TASKS.load(Relaxed) { if deck() { 2000 } else { 5000 } } else { 1500 })) {
                 Ok(Msg::Media(m)) => {
                     control(&mgr, &m);
                     std::thread::sleep(Duration::from_millis(180));
@@ -307,7 +312,7 @@ pub fn spawn(app: AppHandle) {
                 Ok(Msg::Poll) | Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
             }
-            if PAUSED.load(Relaxed) {
+            if PAUSED.load(Relaxed) && !deck() {
                 continue;
             }
             // Usage is measured between two looks; too close together is just noise.

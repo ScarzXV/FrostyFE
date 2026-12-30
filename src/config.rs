@@ -213,6 +213,22 @@ impl Default for Pad {
     }
 }
 
+/// Stream Deck keys. Off until you say yes.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Deck {
+    pub on: bool,
+    /// You've said whether you have one.
+    pub asked: bool,
+    /// Which one you have, or "auto".
+    pub model: String,
+}
+impl Default for Deck {
+    fn default() -> Self {
+        Deck { on: false, asked: false, model: "auto".into() }
+    }
+}
+
 /// Programs you ticked or unticked in Clean up, by file name such as "opera.exe".
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
 #[serde(default)]
@@ -257,6 +273,10 @@ pub struct Config {
     pub games: Games,
     pub pad: Pad,
     pub cleanup: Cleanup,
+    pub audio: crate::audio::Audio,
+    pub deck: Deck,
+    /// The version whose news and guide you've seen.
+    pub seen: String,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -284,6 +304,9 @@ impl Default for Config {
             games: Games::default(),
             pad: Pad::default(),
             cleanup: Cleanup::default(),
+            audio: Default::default(),
+            deck: Deck::default(),
+            seen: String::new(),
         }
     }
 }

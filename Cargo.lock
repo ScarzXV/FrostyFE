@@ -864,7 +864,7 @@ dependencies = [
 
 [[package]]
 name = "frostyfe"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "base64 0.22.1",
  "flate2",
@@ -878,6 +878,7 @@ dependencies = [
  "tauri-build",
  "ureq",
  "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

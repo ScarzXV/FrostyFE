@@ -160,10 +160,14 @@ pub fn spawn_watchdog() {
 
 pub fn watchdog(pid: u32) {
     unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+        if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
             WaitForSingleObject(h, INFINITE);
+            let mut code = 0;
+            let _ = GetExitCodeProcess(h, &mut code);
             let _ = CloseHandle(h);
+            crate::ending::over(code);
         }
     }
     restore();
+    crate::audio::restore();
 }

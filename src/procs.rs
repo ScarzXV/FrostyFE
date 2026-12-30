@@ -41,6 +41,13 @@ fn n(f: &FILETIME) -> u64 {
 }
 /// Every process, as (number, program name).
 pub fn all() -> Vec<(u32, String)> {
+    snapshot().into_iter().map(|(pid, _, name)| (pid, name)).collect()
+}
+/// Every process, with the one that started it.
+pub fn tree() -> HashMap<u32, (u32, String)> {
+    snapshot().into_iter().map(|(pid, by, name)| (pid, (by, name))).collect()
+}
+fn snapshot() -> Vec<(u32, u32, String)> {
     let mut out = vec![];
     unsafe {
         let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -49,7 +56,7 @@ pub fn all() -> Vec<(u32, String)> {
         let mut ok = Process32FirstW(s.0, &mut e).is_ok();
         while ok {
             let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..end])));
+            out.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..end])));
             ok = Process32NextW(s.0, &mut e).is_ok();
         }
     }

@@ -44,6 +44,8 @@ const MODULES = {
     });
     const skip = button("round skip", "Next track", () => invoke("media", { what: "next" }), svg("next"));
     const back = button("round skip", "Previous track", () => invoke("media", { what: "prev" }), svg("prev"));
+    vol.oncontextmenu = e => { e.preventDefault(); invoke("open_panel", { kind: "mixer", id: null, x: midOf(vol, cfg.bar.edge) }); };
+    vol.title = "Right-click for the mixer";
     let netKey = "", playing = null;
     barParts.push(() => {
       if (!vitals) return;

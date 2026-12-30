@@ -271,7 +271,7 @@ fn go(app: &AppHandle) -> Result<(), Fail> {
     };
     say(app, "busy", "Restarting...", None);
     install(&version)?;
-    crate::quit(app);
+    crate::quit(app, "to install an update");
     Ok(())
 }
 
@@ -283,8 +283,7 @@ pub fn listen_for_close(app: AppHandle) {
     std::thread::spawn(move || unsafe {
         let Ok(h) = CreateEventW(None, true, false, CLOSE) else { return };
         WaitForSingleObject(h, INFINITE);
-        crate::log!("app", "asked to close by the installer");
-        crate::quit(&app);
+        crate::quit(&app, "asked to by the installer");
     });
 }
 

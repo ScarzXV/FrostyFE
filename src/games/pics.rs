@@ -41,15 +41,55 @@ fn fit(b: &[u8], w: u32, h: u32, clear: bool) -> windows::core::Result<Vec<u8>> 
         frame.WriteSource(&scale, std::ptr::null())?;
         frame.Commit()?;
         enc.Commit()?;
-        let mut st = STATSTG::default();
-        out.Stat(&mut st, STATFLAG_NONAME)?;
-        out.Seek(0, STREAM_SEEK_SET, None)?;
-        let mut v = vec![0u8; st.cbSize as usize];
-        let mut n = 0;
-        out.Read(v.as_mut_ptr() as *mut _, v.len() as u32, Some(&mut n)).ok()?;
-        v.truncate(n as usize);
-        Ok(v)
+        read_all(&out)
     }
+}
+/// The middle of a picture as a small square JPEG.
+pub fn square(b: &[u8], side: u32) -> Option<Vec<u8>> {
+    let cut = || unsafe {
+        let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let s = SHCreateMemStream(Some(b)).ok_or(windows::core::Error::empty())?;
+        let frame = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?.GetFrame(0)?;
+        let (mut w, mut h) = (0, 0);
+        frame.GetSize(&mut w, &mut h)?;
+        let n = w.min(h);
+        let c = f.CreateBitmapClipper()?;
+        // Covers have their title near the top, so tall ones are cut a little above the middle.
+        c.Initialize(&frame, &WICRect { X: ((w - n) / 2) as i32, Y: ((h - n) / 3) as i32, Width: n as i32, Height: n as i32 })?;
+        write(&f, &c, n, side)
+    };
+    cut().ok()
+}
+unsafe fn write(f: &IWICImagingFactory, src: &IWICBitmapClipper, n: u32, side: u32) -> windows::core::Result<Vec<u8>> {
+    let mut kind = GUID_WICPixelFormat24bppBGR;
+    let c = f.CreateFormatConverter()?;
+    c.Initialize(src, &kind, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+    let scale = f.CreateBitmapScaler()?;
+    let n = side.min(n).max(1);
+    scale.Initialize(&c, n, n, WICBitmapInterpolationModeFant)?;
+    let out = SHCreateMemStream(None).ok_or(windows::core::Error::empty())?;
+    let enc = f.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null())?;
+    enc.Initialize(&out, WICBitmapEncoderNoCache)?;
+    let mut frame = None;
+    enc.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+    let frame = frame.ok_or(windows::core::Error::empty())?;
+    frame.Initialize(None)?;
+    frame.SetSize(n, n)?;
+    frame.SetPixelFormat(&mut kind)?;
+    frame.WriteSource(&scale, std::ptr::null())?;
+    frame.Commit()?;
+    enc.Commit()?;
+    read_all(&out)
+}
+unsafe fn read_all(out: &IStream) -> windows::core::Result<Vec<u8>> {
+    let mut st = STATSTG::default();
+    out.Stat(&mut st, STATFLAG_NONAME)?;
+    out.Seek(0, STREAM_SEEK_SET, None)?;
+    let mut v = vec![0u8; st.cbSize as usize];
+    let mut n = 0;
+    out.Read(v.as_mut_ptr() as *mut _, v.len() as u32, Some(&mut n)).ok()?;
+    v.truncate(n as usize);
+    Ok(v)
 }
 /// How each kind of picture is kept: widest, tallest, may be see-through.
 fn room(kind: &str) -> (u32, u32, bool) {

@@ -343,14 +343,16 @@ const moreTab = () => [part("Settings files",
   later("Back up and restore", "Profiles", "Send a log")];
 
 /** Each tab: [id, icon, name, line under the title, what goes in it]. */
-const TABS = [
+const TABS = () => [
   ["look", "brush", "Look", "Colors, glass and motion", lookTab],
   ["bars", "bar", "Bar and dock", "What's on them and how they hide", barsTab],
   ["desk", "apps", "Desktop", "Your tiles and folders", deskTab],
   ["games", "pad", "Games", "The launcher, artwork and achievements", gamesTab],
   ["pad", "tap", "Controller", "What each part of it does", padTab],
   ["wall", "image", "Wallpaper", "What's behind everything", wallTab],
-  ["sound", "vol", "Sounds", "Soft, calm and all yours", () => [...soundTab(), resetTab("sound")]],
+  ["mixer", "mixer", "Mixer and EQ", "Every app's volume and sound", mixerTab],
+  ["deck", "deck", "Stream Deck", "Games, music and volumes on real keys", deckTab],
+  ["sound", "note", "Sounds", "Soft, calm and all yours", () => [...soundTab(), resetTab("sound")]],
   ["find", "search", "Search", "Where Frosty looks", findTab],
   ["general", "gear", "General", "The clock, the Windows key and help", generalTab],
   ["update", "update", "Updates", "Keeping Frosty fresh", updateTab],
@@ -360,7 +362,7 @@ let prefs = null;
 function settingsPage() {
   prefs = { tab: "look", asked: 0, tabs: el("aside", "stabs"), title: el("h2"), sub: el("p", "sub2"), body: el("div", "scroll") };
   prefs.tabs.setAttribute("role", "tablist");
-  for (const [id, icon, name] of TABS) {
+  for (const [id, icon, name] of TABS()) {
     const b = button("place", name, () => settingsTab(id), svg(icon), el("span", "", name));
     b.setAttribute("role", "tab"); b.dataset.tab = id;
     prefs.tabs.append(b);
@@ -368,7 +370,7 @@ function settingsPage() {
   return el("section", "page settings", el("div", "sheet glass", prefs.tabs, el("div", "sbody", el("header", "", prefs.title, prefs.sub), prefs.body), previewPane()));
 }
 async function settingsTab(id = prefs.tab) {
-  const [, , name, sub, make] = TABS.find(t => t[0] === id), n = ++prefs.asked, same = prefs.tab === id && prefs.body.childElementCount, top = prefs.body.scrollTop;
+  const [, , name, sub, make] = TABS().find(t => t[0] === id), n = ++prefs.asked, same = prefs.tab === id && prefs.body.childElementCount, top = prefs.body.scrollTop;
   prefs.tab = id;
   updateView = null;
   for (const b of prefs.tabs.children) b.setAttribute("aria-selected", b.dataset.tab === id);
@@ -380,7 +382,7 @@ async function settingsTab(id = prefs.tab) {
   prefs.body.scrollTop = same ? top : 0;
   if (!same) pvCalm();
   // Nothing to see for these.
-  prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more", "games", "pad"].includes(id));
+  prefs.body.closest(".sheet").classList.toggle("nopv", ["find", "update", "more", "games", "pad", "mixer", "deck"].includes(id));
   previewSync(id);
 }
 function soundTab() {
@@ -419,46 +421,94 @@ const STEPS = [
   ["Right-click the desktop", "Make folders with your own pictures, add notes and other widgets, and drag them anywhere. Right-click one to change it.", () => scene("desk", el("i", "mtile"), el("i", "mtile two"), el("i", "mmenu"))],
   ["The snowflake has the rest", "Settings, updates and closing Frosty are all in there, at the start of the bar. If anything ever gets stuck, press Ctrl+Alt+Shift+F to get your normal desktop back.", () => scene("flake", el("i", "mflake", svg("frost")), el("i", "mmenu"))],
 ];
-/** What's new for people who already know Frosty, and the two things it always asks first. */
+/** The launcher, and the two things it always asks first. */
 const GAME_STEPS = [
   ["Your games, all together", "Frosty Launcher puts Steam, Xbox, EA, emulators and everything else side by side. It's the Games page, or the PS or Xbox button on your controller.", () => gameScene()],
-  ["May Frosty look for your games?", "It checks your launchers and drives for games and emulators, and sorts what it finds. Nothing is moved or changed, and nothing leaves this PC.", () => gameScene(1), "search", ["Not now", "Yes, find them"]],
-  ["And get their artwork?", "Covers, descriptions and specs come from Steam, LaunchBox, libretro and Wikipedia. Only the games' names are looked up. Consoles need one 110 MB download.", () => gameScene(2), "art", ["Not now", "Yes, get artwork"]],
+  ["May Frosty look for your games?", "It checks your launchers and drives for games and emulators, and sorts what it finds. Nothing is moved or changed, and nothing leaves this PC.", () => gameScene(1), "search", ["Not now", "Yes, find them"], { when: () => guide.askSearch }],
+  ["And get their artwork?", "Covers, descriptions and specs come from Steam, LaunchBox, libretro and Wikipedia. Only the games' names are looked up. Consoles need one 110 MB download.", () => gameScene(2), "art", ["Not now", "Yes, get artwork"], { when: () => guide.askArt }],
 ];
 function gameScene(n = 0) {
   const s = el("div", "scene slants s" + n, ...["#ffd76a", "#3f8fd2", "#5fb544", "#7d8fb3", "#d8473f"].map((c, i) => { const e = el("i", "", svg(["star", "pad", "pad", "disc", "disc"][i])); e.style.setProperty("--c", c); return e; }));
   if (n) s.append(el("i", "mbadge", svg(n === 1 ? "search" : "image")));
   return s;
 }
-STEPS.splice(-1, 0, ...GAME_STEPS);
-let introAt = 0, introList = STEPS;
+const sliders = () => el("div", "scene sliders", ...[38, 62, 24, 55, 46, 30].map((h, i) => { const e = el("i"); e.style.setProperty("--h", h + "%"); e.style.setProperty("--n", i); return e; }));
+function curveScene() {
+  const s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+  s.setAttribute("viewBox", "0 0 468 236");
+  p.setAttribute("d", "M0 150C50 70 90 60 130 84S200 172 250 160 330 74 380 72 440 96 468 100");
+  s.append(p, ...[[92, 71], [222, 156], [356, 79]].map(([x, y]) => { const c = document.createElementNS(NS, "circle"); c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 10); return c; }));
+  return el("div", "scene eqs2", s);
+}
+const deckScene = () => el("div", "scene deckart", deckFace(5, 3));
+const wantDeck = () => cfg.deck?.on;
+/** What came with this version. */
+const SOUND_STEPS = [
+  ["A mixer for every app", "Each app has its own slider, and you can switch headphones and speakers in one click. It's in the quick panel by the clock, or right-click the volume on the bar.", sliders],
+  ["And an EQ for each one", "Press EQ next to an app and drag the points, or pick a preset. More bass for music, clearer voices on Discord, louder footsteps in a game, all at once.", curveScene],
+];
+const DECK_STEPS = [
+  ["Do you have a Stream Deck?", "Frosty can fill its keys: your games with their covers, what's playing, each app's volume and how hard your PC is working.", deckScene, "deck", ["No", "Yes, I do"], { when: () => guide.askDeck }],
+  ["Which one is it?", "Pick the one that looks like yours.", () => deckPick(cfg.deck?.model || "auto", v => { cfg.deck = { ...cfg.deck, model: v }; put("deck.model", v); }), null, null, { when: () => wantDeck() && guide.askDeck, wide: true }],
+  ["Put Frosty on it", "Then open Elgato's app, find FrostyFE in the list on the right, and drag Smart key onto every key. They fill themselves in.", () => deckStatus(), null, null, { when: () => wantDeck() && guide.askDeck, wide: true }],
+];
+const newRow = (icon, t, h) => el("div", "row", svg(icon), words(t, h));
+const NEWS = [
+  [() => "Frosty " + guide.version + " is here", "Here's what's new, then a quick refresher. Skip any time.", () => el("div", "newlist",
+    newRow("mixer", "Volume mixer", "Every app, every output, your microphone"),
+    newRow("curve", "An EQ for each app", "Drag the curve, or start from a preset"),
+    newRow("deck", "Stream Deck", "Keys that fill themselves in"),
+    newRow("update", "This guide after every update", "So you never miss something new")), null, null, { short: true }],
+];
+STEPS.splice(-1, 0, ...SOUND_STEPS, ...GAME_STEPS, ...DECK_STEPS);
+const AFTER = [...NEWS, ...SOUND_STEPS, ...DECK_STEPS, ...STEPS.slice(1).filter(s => !SOUND_STEPS.includes(s) && !DECK_STEPS.includes(s))];
+let introAt = 0, introList = STEPS, guide = { version: "" };
+const introShown = () => introList.filter(s => s[5]?.when?.() ?? true);
 function introSheet() {
   const box = el("div", "intro sheet glass");
   box.setAttribute("role", "dialog"); label(box, "Welcome to Frosty");
   return box;
 }
-function showIntro(onlyGames) {
+async function showIntro(news) {
   introAt = 0;
-  introList = onlyGames ? GAME_STEPS : STEPS;
+  introList = news ? AFTER : STEPS;
   stage.page = "welcome";
   invoke("stage_page", { page: "welcome" });
+  guide = { ...guide, ...await invoke("guide_state").catch(() => ({})) };
+  // Only what hasn't been answered yet, and steady for as long as the guide is open.
+  Object.assign(guide, { askSearch: guide.search == null, askArt: guide.art == null, askDeck: !guide.asked && !cfg.deck?.on });
+  introShown.at = null;
   document.documentElement.classList.add("intro-on");
   introStep(0);
   sound("welcome");
-  if (!cfg.welcomed) { cfg.welcomed = true; invoke("set_option", { name: "welcomed", value: true, keep: true }); }
+  cfg.welcomed = true;
+  invoke("seen_news").catch(e => note("guide: " + e));
 }
 function introStep(by) {
-  introAt = Math.max(0, Math.min(introList.length - 1, introAt + by));
-  const said = v => typeof v === "function" ? v() : v, [title, text, art, ask, words] = introList[introAt], last = introAt === introList.length - 1;
+  // What's shown can depend on the last answer, so this is worked out at every step.
+  const list = introShown(), was = introShown.at;
+  introAt = Math.max(0, Math.min(list.length - 1, (by && list.includes(was) ? list.indexOf(was) : introAt) + by));
+  introShown.at = list[introAt];
+  const said = v => typeof v === "function" ? v() : v, [title, text, art, ask, words, more] = list[introAt], last = introAt === list.length - 1;
   if (by) sound("slide");
   const next = button("chip go", last ? "Finish" : "Next", () => (last ? leave() : introStep(1)), last ? "Start using Frosty" : introAt ? "Next" : "Show me");
   // A question only moves on once it has an answer, either way.
-  const answer = yes => () => { invoke("games_allow", { what: ask, yes }); sound(yes ? "on" : "off"); last ? go("games", true) || invoke("stage_page", { page: "games" }) : introStep(1); };
+  const answer = yes => async () => {
+    sound(yes ? "on" : "off");
+    if (ask === "deck") {
+      cfg.deck = { model: "auto", ...cfg.deck, on: yes };
+      put("deck.on", yes); put("deck.asked", true);
+    } else { invoke("games_allow", { what: ask, yes }); }
+    last ? leave() : introStep(1);
+  };
   next.dataset.quiet = "";
   if (ask) { next.replaceChildren(words[1]); label(next, words[1]); next.onclick = answer(true); }
-  const back = ask ? button("chip", words[0], answer(false), words[0]) : introAt ? button("chip", "Back", () => introStep(-1), "Back") : introList === GAME_STEPS ? button("chip", "Later", leave, "Later") : button("chip", "Skip", leave, "Skip");
+  const back = ask ? button("chip", words[0], answer(false), words[0]) : introAt ? button("chip", "Back", () => introStep(-1), "Back") : button("chip", "Skip", leave, "Skip");
+  const skip = introAt > 0 && !last && !ask && button("skiplink", "Skip the rest", leave, "Skip the rest");
   back.dataset.quiet = "";
-  const dots = el("div", "steps", ...introList.map((_, i) => el("i", i === introAt ? "on" : "")));
-  label(dots, `Step ${introAt + 1} of ${introList.length}`).setAttribute("role", "img");
-  S.intro.replaceChildren(art(), el("h2", "", said(title)), el("p", "", said(text)), dots, el("div", "foot", back, next));
+  const dots = el("div", "steps", ...list.map((_, i) => el("i", i === introAt ? "on" : "")));
+  label(dots, `Step ${introAt + 1} of ${list.length}`).setAttribute("role", "img");
+  const body = more?.wide || more?.short;
+  S.intro.classList.toggle("wide", !!body);
+  S.intro.replaceChildren(...(body ? [el("h2", "", said(title)), el("p", "short", said(text)), art()] : [art(), el("h2", "", said(title)), el("p", "", said(text))]), dots, el("div", "foot", back, next), ...(skip ? [skip] : []));
 }

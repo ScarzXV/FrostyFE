@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Frosty key</title>
+<style>
+  :root { --accent: #a9d8ff; color-scheme: dark; }
+  body { margin: 0; padding: 10px 12px; font: 12px "Segoe UI", sans-serif; color: #dfe6f5; background: #2d2d2d; }
+  label { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 12px; min-height: 34px; }
+  select, input { width: 100%; height: 28px; box-sizing: border-box; padding: 0 8px; border: 0; border-radius: 8px; background: #3d4252; color: inherit; font: inherit; }
+  select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); }
+  p { margin: 6px 0; line-height: 1.45; color: #aeb7ca; }
+  [hidden] { display: none; }
+</style>
+<div id="box"></div>
+<p id="say"></p>
+<script src="key.js"></script>

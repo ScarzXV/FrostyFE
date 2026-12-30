@@ -356,7 +356,7 @@ const PANELS = {
       el("header", "", timeEl("h1", "", "time", "m"), timeEl("p", "", "date", "long"),
         s.battery && el("p", "", `Battery ${s.battery[0]}%${s.battery[1] ? ", charging" : ""}`)),
       el("div", "tiles", net, bt || button("toggle", "Sound settings", () => { shut(); act("sound"); }, svg("vol"), el("span", "", el("em", "", "Sound"), el("small", "", "Outputs")))),
-      vol, card, trayGrid,
+      vol, button("row mixopen", "Volume mixer", () => invoke("open_panel", { kind: "mixer", id: null, x: 0 }), svg("mixer"), el("span", "", "Mixer and EQ"), svg("chev")), card, trayGrid,
       el("div", "foot",
         button("chip", "Notifications", () => { shut(); act("notifications"); }, svg("bell"), el("span", "", "Notifications")),
         button("chip", "Settings", () => { shut(); act("settings"); }, svg("gear"), el("span", "", "Windows settings"))),

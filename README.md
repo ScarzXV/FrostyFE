@@ -28,6 +28,10 @@ For 64-bit Windows 10 and 11.
   or single games inside, and right-click anything for its options. Settings > Games has artwork
   and RetroAchievements.
 - **Controllers** work on every page. The PS or Xbox button opens the launcher.
+- **Mixer:** right-click the volume on the bar, or open the quick panel. Every app has a slider, and
+  an EQ of its own behind the EQ button. Drag the points; double-click one to zero it, scroll to make
+  it wider or narrower, hold Shift to go slowly.
+- **Stream Deck:** Settings > Stream Deck. Frosty's keys live in Elgato's own app.
 - **Tasks:** click the CPU / memory / graphics numbers in the top bar.
 - **Clean up** (in Tasks): closes your apps but keeps Discord, games, Wallpaper Engine and Frosty.
   You see the list first and can untick anything; it remembers. Apps are asked to close, never
@@ -71,6 +75,11 @@ it fails, the old version comes back, and `logs\update.log` says why. To stop it
 - If you allow it, gets game artwork and details from Steam, LaunchBox, libretro and Wikipedia, by the
   games' names. RetroAchievements and SteamGridDB are only used once you add your own key. Keys are
   kept in `%APPDATA%\FrostyFE\games\library.json`.
+
+- While an app's EQ is on, Frosty turns that app's own volume almost off and plays its sound itself.
+  The real volume is written to `%APPDATA%\FrostyFE\volumes.json` first and put back when the EQ goes
+  off, when Frosty closes, and by the small second copy if Frosty crashes. Sound is never recorded.
+- If you turn on Stream Deck, its plugin talks to Frosty over two local pipes only your account can open.
 
 ## When something's wrong
 
@@ -129,8 +138,12 @@ then on GitHub choose **Actions > Release > Run workflow**. It builds the instal
 - `src/taskbar.rs` hiding and restoring the Windows taskbar
 - `src/desktop.rs` tiles, the grid, Files, and every change to real files
 - `src/log.rs` the event log
+- `src/audio/` the mixer: `mod.rs` apps, volumes and devices, `tap.rs` one app's sound in and out, `dsp.rs` the EQ
+- `src/deck.rs` the link to the Stream Deck plugin, `deck/` the plugin (`deck/pack.py` packs it)
+- `src/ending.rs` why Frosty closed last time
 - `src/update.rs` updates
 - `ui/widgets.js` the desktop widgets
+- `ui/mixer.js` the mixer, the EQ and Stream Deck choices
 - `ui/sound.js` the interface sounds, played live from a few notes
 - `ui/settings.js` the Settings page and the intro
 - `ui/preview.js` the live test desktop on the Settings page

@@ -127,6 +127,10 @@ pub fn set(c: &mut Config, t: &mut Value, name: &str, v: &Value) -> Option<After
         "pad.rumble" => c.pad.rumble = v.as_bool()?,
         "pad.swap" => c.pad.swap = v.as_bool()?,
         "pad.light" => c.pad.light = v.as_str().filter(|s| ["shelf", "accent", "off"].contains(s))?.into(),
+        "deck.on" => c.deck.on = v.as_bool()?,
+        "deck.asked" => c.deck.asked = v.as_bool()?,
+        "deck.model" => c.deck.model = v.as_str().filter(|s| ["auto", "classic", "mini", "xl", "plus", "plusxl", "neo", "pedal", "studio"].contains(s))?.into(),
+        "audio.delay" => c.audio.delay = v.as_str().filter(|s| ["quick", "normal", "safe"].contains(s))?.into(),
         "welcomed" => c.welcomed = v.as_bool()?,
         _ => return None,
     }
